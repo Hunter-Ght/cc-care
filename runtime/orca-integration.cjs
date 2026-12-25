@@ -92,28 +92,52 @@ function isExecutableRegularFile(filePath) {
   }
 }
 
-function ensureActiveLauncher(deps = {}) {
-  const launcher = activeLauncherPath();
-  if (fs.existsSync(launcher) && fs.lstatSync(launcher).isSymbolicLink()) {
-    throw Error('拒绝覆盖符号链接形式的活跃环境启动器：' + launcher);
-  }
-  const entry = deps.entry || release.materialize();
-  const nodeBin = deps.nodeBin || process.execPath;
-  const content = process.platform === 'win32'
+function activeLauncherContent(entry, nodeBin) {
+  return process.platform === 'win32'
     ? `@echo off\r\nsetlocal\r\nset "CAC_HOME=${cfg.home()}"\r\n"${nodeBin}" "${entry}" run-active -- %*\r\n`
     : `#!/bin/sh\nexport CAC_HOME=${quoteSh(cfg.home())}\nexec ${quoteSh(nodeBin)} ${quoteSh(entry)} run-active -- "$@"\n`;
-  fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
-  const before = fs.existsSync(launcher) ? fs.readFileSync(launcher, 'utf8') : null;
-  if (before !== content) {
-    cfg.atomic(launcher, content, 0o700);
-  } else {
-    try { fs.chmodSync(launcher, 0o700); } catch {}
+}
+
+function activeLauncherReady(launcher) {
+  if (!isExecutableRegularFile(launcher)) return false;
+  try {
+    io.safe(launcher);
+    if (fs.lstatSync(launcher).size > 65536) return false;
+    const script = fs.readFileSync(launcher, 'utf8');
+    const command = process.platform === 'win32'
+      ? /^"([^"\r\n]+)" "([^"\r\n]+)" run-active -- %\*\r?$/m
+      : /^exec '((?:[^'\n]|'\\'')+)' '((?:[^'\n]|'\\'')+)' run-active -- "\$@"$/m;
+    const match = command.exec(script);
+    if (!match) return false;
+    const [nodeBin, entry] = match.slice(1).map(value => value.replaceAll("'\\''", "'"));
+    if (script !== activeLauncherContent(entry, nodeBin) || !isExecutableRegularFile(nodeBin)) return false;
+    if (!path.isAbsolute(entry) || !entry.endsWith(path.sep + path.join('bin', 'cac.cjs'))) return false;
+    return fs.lstatSync(entry).isFile();
+  } catch {
+    return false;
   }
-  return {
-    launcher,
-    command: shellQuoteCommand(launcher),
-    updated: before !== content
-  };
+}
+
+function ensureActiveLauncher(deps = {}) {
+  const launcher = activeLauncherPath();
+  io.safe(launcher);
+  // Keep the snapshot protected until the launcher that references it is published.
+  const releaseStorage = require('./storage.cjs').acquire();
+  try {
+    const entry = deps.entry || path.join(release.materialize(), 'bin', 'cac.cjs');
+    const content = activeLauncherContent(entry, deps.nodeBin || process.execPath);
+    io.mkdir(path.dirname(launcher));
+    const before = fs.existsSync(launcher) ? fs.readFileSync(launcher, 'utf8') : null;
+    if (before !== content) cfg.atomic(launcher, content, 0o700);
+    else fs.chmodSync(launcher, 0o700);
+    return {
+      launcher,
+      command: shellQuoteCommand(launcher),
+      updated: before !== content
+    };
+  } finally {
+    releaseStorage();
+  }
 }
 
 function pidAlive(pid) {
@@ -298,12 +322,19 @@ function readSettingsFromDb(dbPath, deps = {}) {
 }
 
 function stripSkipPermissionsArg(rawArgs) {
-  const s = String(rawArgs || '').trim();
-  if (!s) return '';
-  return s
-    .replace(/(?:^|\s)--(?:allow-)?dangerously-skip-permissions(?=\s|$)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const raw = String(rawArgs || '');
+  const word = /\s*((?:[^\\'"\s]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+)(?=\s|$)/gy;
+  let kept = '', cursor = 0;
+  for (const match of raw.matchAll(word)) {
+    const token = match[1].replace(/'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g,
+      (_, single, double, escaped) => single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? escaped);
+    if (token === '--') break;
+    if (!/^--(?:allow-)?dangerously-skip-permissions$/.test(token)) continue;
+    // Keep the original spelling and spacing of every unrelated argument.
+    kept += raw.slice(cursor, match.index);
+    cursor = match.index + match[0].length;
+  }
+  return cursor === 0 ? raw : (kept + raw.slice(cursor)).trim();
 }
 
 function isInsideCacHomePath(p) {
@@ -358,7 +389,7 @@ function inspectSafeSettings(settings, envName) {
   const agentPermissionDefault = typeof settings.agentPermissionDefault === 'string' ? settings.agentPermissionDefault : '';
   const nativeChatPermissionMode = typeof settings.nativeChatPermissionMode === 'string' ? settings.nativeChatPermissionMode : '';
   const effectiveClaudePermission = claudePermissionOverride || agentPermissionDefault || nativeChatPermissionMode || 'ask';
-  const hasSkipPermissionsArg = /(?:^|\s)--(?:allow-)?dangerously-skip-permissions(?=\s|$)/.test(claudeDefaultArgs);
+  const hasSkipPermissionsArg = stripSkipPermissionsArg(claudeDefaultArgs) !== claudeDefaultArgs;
   const claudeConfigDirOverride = isObj(settings.agentDefaultEnv) && isObj(settings.agentDefaultEnv.claude) && typeof settings.agentDefaultEnv.claude.CLAUDE_CONFIG_DIR === 'string'
     ? settings.agentDefaultEnv.claude.CLAUDE_CONFIG_DIR.trim()
     : '';
@@ -434,7 +465,7 @@ function status(envName = null, deps = {}) {
   const pinnedPath = env ? pinnedLauncherPath(env) : null;
   const pinnedReady = pinnedPath ? isExecutableRegularFile(pinnedPath) : false;
   const activePath = activeLauncherPath();
-  const activeReady = isExecutableRegularFile(activePath);
+  const activeReady = activeLauncherReady(activePath);
   const base = {
     environment: env,
     installed,
@@ -500,6 +531,14 @@ function status(envName = null, deps = {}) {
   }
 
   const inspected = inspectSafeSettings(db.settings, env);
+  const launcherMissing = (inspected.binding === 'active-follow' && !activeReady) ||
+    (inspected.binding === 'pinned-current' && !pinnedReady);
+  if (launcherMissing) inspected.issues.push({
+    code: 'launcher-not-ready',
+    severity: 'blocker',
+    title: 'Orca 绑定的启动器需要重新准备',
+    detail: '请重新一键接入，或先完成当前环境设置。'
+  });
   return {
     ...base,
     profileId: db.profileId || resolved.profileId,
@@ -508,7 +547,8 @@ function status(envName = null, deps = {}) {
     hashValid: db.hashValid,
     canAutoApply: db.schemaSupported && db.hashValid,
     reason: db.reason,
-    ...inspected
+    ...inspected,
+    ready: db.hashValid && inspected.ready && !launcherMissing
   };
 }
 
@@ -525,9 +565,6 @@ function apply(envName = null, opts = {}, deps = {}) {
     const launcher = pinnedLauncherPath(env);
     if (!isExecutableRegularFile(launcher)) throw Error('当前环境的专用启动器尚未生成，请先完成环境设置');
     targetCommand = shellQuoteCommand(launcher);
-  } else {
-    const ensured = ensureActiveLauncher(deps);
-    targetCommand = ensured.command;
   }
 
   const dataDir = orcaDataDir(deps);
@@ -544,6 +581,8 @@ function apply(envName = null, opts = {}, deps = {}) {
     throw Error(before.reason || 'Orca 配置库格式未通过核对，不会自动写入；请使用手动配置步骤。');
   }
 
+  const activeLauncher = mode === 'active' ? ensureActiveLauncher(deps) : null;
+  if (activeLauncher) targetCommand = activeLauncher.command;
   const next = JSON.parse(JSON.stringify(before.settings));
   const changes = [];
 
@@ -573,7 +612,7 @@ function apply(envName = null, opts = {}, deps = {}) {
     }
     if (isObj(next.agentDefaultArgs) && typeof next.agentDefaultArgs.claude === 'string') {
       const cleanedArgs = stripSkipPermissionsArg(next.agentDefaultArgs.claude);
-      if (cleanedArgs !== next.agentDefaultArgs.claude.trim()) {
+      if (cleanedArgs !== next.agentDefaultArgs.claude) {
         next.agentDefaultArgs = { ...next.agentDefaultArgs, claude: cleanedArgs };
         changes.push('移除了 Orca 的 Claude 预填参数中的 --dangerously-skip-permissions');
       }
@@ -591,11 +630,11 @@ function apply(envName = null, opts = {}, deps = {}) {
 
   if (!changes.length) {
     return {
-      applied: false,
-      alreadyConfigured: true,
+      applied: activeLauncher?.updated === true,
+      alreadyConfigured: !activeLauncher?.updated,
       mode,
       backupPath: null,
-      changes: [],
+      changes: activeLauncher?.updated ? ['已重新准备跟随当前活跃环境的启动器'] : [],
       status: status(env, deps)
     };
   }
@@ -714,7 +753,7 @@ async function runActive(args = [], deps = {}) {
   }
   const envName = live[0].environment;
   const c = (deps.load || cfg.load)(envName);
-  return await launch.run(c, args, false);
+  return await launch.run(c, args, false, { requireContainer: true });
 }
 
 module.exports = {

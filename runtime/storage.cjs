@@ -72,6 +72,9 @@ function inspect(deps={}){
   items.push(value);return value;
  };
  function source(file,label,folder=''){if(!exists(file))return;try{const r=json(file);const finished=folder==='deployments'&&['applied','rolled-back','recovered','failed-restored'].includes(r.state)||folder==='workflows'&&['completed','abandoned'].includes(r.state)||folder==='program-versions'&&(r.state==='saved'||r.state==='review'&&Number.isFinite(r.createdAt)&&r.createdAt+900000<Date.now())||folder==='engine-plans'&&Number.isFinite(r.previewExpiresAt)&&r.previewExpiresAt<Date.now();if(folder&&r.storageRetired===true&&finished)return;if(mode==='stable'&&finished&&(r.schema===1||folder==='engine-plans'&&typeof r.environment==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(r.environment)&&r.next&&typeof r.id==='string')){histories.push({relative:path.relative(home,file),hash:cfg.hash(fs.readFileSync(file))});return;}sources.push({label,value:r});}catch{warnings.push('有归属或恢复记录无法读取，程序文件暂不允许清理');}}
+ const activeLauncher=require('./orca-integration.cjs').activeLauncherPath();
+ try{sources.push({label:'Orca 活跃环境启动器',value:text(activeLauncher).replaceAll("'\\''","'")});}
+ catch(e){if(e.code!=='ENOENT')warnings.push('Orca 启动器无法核实，程序文件暂不允许清理');}
  const environmentNames=names(path.join(home,'envs'));
  const envs=environmentNames.filter(n=>/^[A-Za-z0-9_-]{1,64}$/.test(n));
  if(envs.length!==environmentNames.length)warnings.push('存在无法识别的环境目录，程序文件暂不允许清理');

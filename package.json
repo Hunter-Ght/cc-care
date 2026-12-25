@@ -1,6 +1,6 @@
 {
   "name": "cc-care",
-  "version": "2.0.0-preview.109",
+  "version": "2.0.0-preview.110",
   "description": "Open-source macOS app & CLI for running Claude Code inside air-gapped Apple Virtualization Linux containers with pinned exit routes, fail-closed Guard, isolated device identities, and controlled host bridge.",
   "repository": {
     "type": "git",
