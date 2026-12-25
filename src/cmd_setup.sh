@@ -19,6 +19,10 @@ _ensure_initialized() {
     if [[ -z "$_self_dir" ]] || [[ ! -f "$_self_dir/relay.js" ]]; then
         _self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
     fi
+    # Repository and npm layouts keep the helpers in src/ beside legacy/.
+    if [[ ! -f "$_self_dir/relay.js" ]] && [[ -f "$_self_dir/../src/relay.js" ]]; then
+        _self_dir="$_self_dir/../src"
+    fi
     # Warn if running as root — files written here become root-owned and break
     # normal-user invocations (wrapper has set -e and will silently exit).
     if [[ $EUID -eq 0 ]]; then

@@ -8,11 +8,13 @@ WORKDIR /opt/cac
 
 # Copy project files
 COPY src/ src/
-COPY build.sh .
+COPY legacy/build.sh legacy/
 COPY package.json .
 
 # Build cac
-RUN bash build.sh
+RUN bash legacy/build.sh \
+    && cp legacy/cac-legacy ./cac \
+    && cp src/fingerprint-hook.js src/relay.js .
 
 # Copy test script
 COPY legacy/docker-tests/test-relay-docker.sh /opt/test-relay-docker.sh

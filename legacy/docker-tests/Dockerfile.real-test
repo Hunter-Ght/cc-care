@@ -12,11 +12,13 @@ WORKDIR /opt/cac
 
 # Copy project
 COPY src/ src/
-COPY build.sh .
+COPY legacy/build.sh legacy/
 COPY package.json .
 
 # Build cac
-RUN bash build.sh
+RUN bash legacy/build.sh \
+    && cp legacy/cac-legacy ./cac \
+    && cp src/fingerprint-hook.js src/relay.js .
 
 # Add cac to PATH
 ENV PATH="/opt/cac:$PATH"

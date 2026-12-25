@@ -40,11 +40,11 @@ RUN set -eux; \
 
 # cac (Claude Anti-fingerprint Cloak) — build from source
 COPY src/ /tmp/cac-build/src/
-COPY build.sh /tmp/cac-build/
-RUN cd /tmp/cac-build && bash build.sh \
-    && cp cac /usr/local/bin/cac \
-    && cp fingerprint-hook.js /usr/local/bin/fingerprint-hook.js \
-    && cp relay.js /usr/local/bin/relay.js \
+COPY legacy/build.sh /tmp/cac-build/legacy/
+RUN cd /tmp/cac-build && bash legacy/build.sh \
+    && cp legacy/cac-legacy /usr/local/bin/cac \
+    && cp src/fingerprint-hook.js /usr/local/bin/fingerprint-hook.js \
+    && cp src/relay.js /usr/local/bin/relay.js \
     && chmod +x /usr/local/bin/cac \
     && rm -rf /tmp/cac-build
 

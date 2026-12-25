@@ -11,4 +11,6 @@
 
 `docker-tests/` 保留原 cac 的两套 Docker 试验配方和脚本，仅用于追溯，不属于 CC Care 的严格容器模式或当前验收流程。需要复现时，从仓库根目录执行 `docker build -f legacy/docker-tests/Dockerfile.real-test ... .`。
 
-原版下载安装器已移除：它会安装另一个上游项目，不是 CC Care 的安装入口。历史版本仍可从 Git 记录追溯。当前开发依赖安装使用根目录 `install.sh`。
+原版下载安装器已移除：它会安装另一个上游项目，不是 CC Care 的安装入口。历史版本仍可从 Git 记录追溯。当前开发依赖在仓库根目录用 `npm ci --ignore-scripts` 安装。
+
+旧版 Shell 工具由 `bash legacy/build.sh` 生成，可通过 `node bin/cac.cjs legacy …` 调用。旧版 Windows 启动脚本位于本目录，当前 Windows 预览版入口见仓库 README。

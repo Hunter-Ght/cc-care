@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# build.sh — 将 src/ 拼接成单文件 cac
+# legacy/build.sh — 将 src/ 拼接成单文件 cac-legacy
 set -euo pipefail
 
-PROJ_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC_DIR="$PROJ_DIR/src"
-OUT="$PROJ_DIR/cac-legacy"
+LEGACY_DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC_DIR="$LEGACY_DIR/../src"
+OUT="$LEGACY_DIR/cac-legacy"
 
 # 拼接顺序
 SOURCES=(
@@ -29,7 +29,7 @@ SOURCES=(
 {
     echo '#!/usr/bin/env bash'
     echo '# cac — Claude Anti-fingerprint Cloak'
-    echo '# 由 build.sh 从 src/ 构建，勿直接编辑本文件'
+    echo '# 由 legacy/build.sh 从 src/ 构建，勿直接编辑本文件'
     echo 'set -euo pipefail'
     echo
     echo 'CAC_DIR="$HOME/.cac"'
@@ -50,11 +50,5 @@ SOURCES=(
 } > "$OUT"
 
 chmod +x "$OUT"
-
-cp src/fingerprint-hook.js fingerprint-hook.js 2>/dev/null || true
-cp src/relay.js relay.js 2>/dev/null || true
-
-# Extract dns-guard.js from heredoc in dns_block.sh
-sed -n '/^DNSGUARD_EOF$/q;p' "$SRC_DIR/dns_block.sh" | sed -n '/cat > "\$guard_file" << .DNSGUARD_EOF/,$ { /cat > /d; p; }' > cac-dns-guard.js
 
 echo "✓ 构建完成 → ${OUT} ($(wc -l < "${OUT}") 行)"

@@ -246,6 +246,9 @@ function Cmd-Setup {
 
     # copy fingerprint-hook.js
     $hookSrc = Join-Path $PSScriptRoot "fingerprint-hook.js"
+    if (-not (Test-Path $hookSrc)) {
+        $hookSrc = Join-Path $PSScriptRoot "../src/fingerprint-hook.js"
+    }
     $hookDst = Join-Path $CAC_DIR "fingerprint-hook.js"
     if (Test-Path $hookSrc) {
         Copy-Item $hookSrc $hookDst -Force

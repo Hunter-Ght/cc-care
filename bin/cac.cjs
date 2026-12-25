@@ -95,7 +95,7 @@ async function main(args) {
   if (['--version', '-v'].includes(args[0])) { process.stdout.write(require('../package.json').version + '\n'); return 0; }
   if (args[0] === 'legacy') {
     process.stderr.write('CAC: invoking upstream legacy management; this does not configure Managed Guard.\n');
-    return spawnSync('bash', [path.join(__dirname, '..', 'cac-legacy'), ...args.slice(1)], { stdio: 'inherit' }).status ?? 1;
+    return spawnSync('bash', [path.join(__dirname, '..', 'legacy', 'cac-legacy'), ...args.slice(1)], { stdio: 'inherit' }).status ?? 1;
   }
   const { flags: f, positional: p, rest } = parse(args); const [cmd, action, value] = p;
   const profile = () => cfg.load(f.env || value || '');

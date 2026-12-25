@@ -25,7 +25,7 @@ jobs:
             src/mtls.sh \
             src/templates.sh \
             src/main.sh \
-            build.sh
+            legacy/build.sh
 
   build-check:
     name: Build consistency
@@ -35,13 +35,8 @@ jobs:
 
       - name: Rebuild and check for drift
         run: |
-          cp cac-legacy cac-legacy.before
-          bash build.sh
-          if ! diff -q cac-legacy.before cac-legacy >/dev/null 2>&1; then
-            echo "::error::Built 'cac-legacy' differs from committed version. Run 'bash build.sh' and commit the result."
-            diff cac-legacy.before cac-legacy || true
-            exit 1
-          fi
+          bash legacy/build.sh
+          git diff --exit-code -- legacy/cac-legacy
           echo "✓ Build output matches committed file"
 
       - name: Run proxy regression checks
