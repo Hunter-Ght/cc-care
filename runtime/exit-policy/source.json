@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "file": "mainland-ipv4.txt",
+  "sha256": "1b7c2c74c475fd5732bb4eda9c5d82e2e99d7d62872f3ff7938550d752fb4849",
+  "ipv4_prefixes": 6204,
+  "license": "MIT",
+  "upstream": "china_ip_list (Yifan Gao) via Claude Cage commit 1e67196ade5c015f10bd75ecf5ded556dbeee9cd"
+}

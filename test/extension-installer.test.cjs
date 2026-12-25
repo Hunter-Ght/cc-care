@@ -1,0 +1,126 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),zlib=require('node:zlib'),{Readable,PassThrough}=require('node:stream');
+const installer=require('../runtime/extension-installer.cjs'),cfg=require('../runtime/config.cjs'),internal=installer._testing;
+function fixture(t){const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'cccare-installer-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
+function response(body,headers={},statusCode=200){const s=Readable.from([body]);s.headers=headers;s.statusCode=statusCode;return s;}
+function desc(body){return {source:installer.catalog().source,allowedURLs:installer.catalog().allowedURLs,archiveBytes:body.length,sha256:crypto.createHash('sha256').update(body).digest('hex')};}
+const quiet=()=>{};
+test('download trust is request-scoped: bundled plus macOS public trust, no extra/global overrides',()=>{
+ const tls=require('node:tls'),a='-----BEGIN CERTIFICATE-----\na\n-----END CERTIFICATE-----',b='-----BEGIN CERTIFICATE-----\nb\n-----END CERTIFICATE-----',calls=[];
+ const options=internal.downloadTLSOptions({platform:'darwin',getCACertificates:type=>{calls.push(type);return type==='bundled'?[a]:[a,b];}});
+ assert.deepEqual(calls,['bundled','system']);assert.deepEqual(options.ca,[a,b]);assert.equal(options.rejectUnauthorized,true);assert.equal(options.checkServerIdentity,tls.checkServerIdentity);assert.equal(options.minVersion,'TLSv1.2');
+ assert.throws(()=>internal.downloadTLSOptions({platform:'darwin',getCACertificates:()=>{throw Error('private diagnostic');}}),e=>e.code==='CC_DOWNLOAD_CA_UNAVAILABLE'&&!e.message.includes('private diagnostic'));
+ assert.throws(()=>internal.downloadTLSOptions({platform:'darwin',getCACertificates:type=>type==='bundled'?[a]:null}),/系统信任证书/);
+ for(const code of ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY','CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID']){const error=internal.certificateFailure(Object.assign(Error('raw secret'),{code}));assert.equal(error.code,'CC_DOWNLOAD_CERTIFICATE');assert.match(error.message,new RegExp(code));assert.equal(error.message.includes('raw secret'),false);}
+});
+test('real TLS transfer accepts only the scoped trusted CA and still rejects unknown CA, wrong host and changed artifact',async t=>{
+ const root=fixture(t),cp=require('node:child_process'),https=require('node:https'),tls=require('node:tls');
+ const key=path.join(root,'ca.key'),cert=path.join(root,'ca.pem'),leafKey=path.join(root,'leaf.key'),csr=path.join(root,'leaf.csr'),leaf=path.join(root,'leaf.pem'),ext=path.join(root,'leaf.ext');
+ const run=args=>cp.execFileSync('/usr/bin/openssl',args,{stdio:'ignore'});
+ run(['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=CCCare Test Root']);
+ run(['req','-new','-newkey','rsa:2048','-nodes','-keyout',leafKey,'-out',csr,'-subj','/CN=marketplace.visualstudio.com']);
+ fs.writeFileSync(ext,'basicConstraints=CA:FALSE\nsubjectAltName=DNS:marketplace.visualstudio.com\nextendedKeyUsage=serverAuth\n');
+ run(['x509','-req','-in',csr,'-CA',cert,'-CAkey',key,'-CAcreateserial','-out',leaf,'-days','1','-extfile',ext]);
+ const body=Buffer.from('pinned local TLS fixture'),ca=fs.readFileSync(cert,'utf8');let sent=body,requests=0,trust=false;
+ const server=https.createServer({key:fs.readFileSync(leafKey),cert:fs.readFileSync(leaf)},(_req,res)=>{requests++;res.end(sent);});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();server.close();});
+ const get=https.get,getCA=tls.getCACertificates,insecure=process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+ https.get=(address,options,callback)=>{assert.equal(options.rejectUnauthorized,true);assert.equal(options.agent,false);return get(new URL('https://127.0.0.1:'+server.address().port),{...options,servername:new URL(address).hostname},callback);};
+ tls.getCACertificates=type=>{assert.ok(['bundled','system'].includes(type));return type==='bundled'?tls.rootCertificates:trust?[ca]:[];};
+ try{
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+  await assert.rejects(internal.download(path.join(root,'untrusted'),desc(body),{onProgress:quiet}),e=>e.code==='CC_DOWNLOAD_CERTIFICATE');assert.equal(requests,0);
+  trust=true;const file=path.join(root,'trusted');await internal.download(file,desc(body),{onProgress:quiet});assert.deepEqual(fs.readFileSync(file),body);assert.equal(requests,1);
+  const wrong={...desc(body),source:'https://wrong.example.invalid/package',allowedURLs:['https://wrong.example.invalid/package']};
+  await assert.rejects(internal.download(path.join(root,'wrong-host'),wrong,{onProgress:quiet}),/ERR_TLS_CERT_ALTNAME_INVALID/);assert.equal(requests,1);
+  sent=Buffer.from('altered');await assert.rejects(internal.download(path.join(root,'bad-hash'),desc(body),{onProgress:quiet}),/完整性/);assert.equal(requests,2);assert.equal(fs.existsSync(path.join(root,'bad-hash')),false);
+ }finally{https.get=get;tls.getCACertificates=getCA;if(insecure===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=insecure;}
+});
+test('catalog pins official exact platform/version/zip hash and rejects arbitrary redirects',()=>{const c=installer.catalog();assert.equal(c.version,'2.1.321');assert.equal(c.platform,'darwin-arm64');assert.match(c.sha256,/^[a-f0-9]{64}$/);for(const u of ['http://marketplace.visualstudio.com/','https://evil.example/plugin','https://marketplace.visualstudio.com/latest',c.source+'&other=x',c.source.replace(c.version,'2.1.399')])assert.throws(()=>internal.validURL(u));});
+test('download accepts bounded gzip transport and verifies decoded exact bytes',async t=>{const root=fixture(t),body=Buffer.from('pinned fixture zip'),compressed=zlib.gzipSync(body),out=path.join(root,'a.zip'),events=[];const receipt=await internal.download(out,desc(body),{onProgress:e=>events.push(e),request:async()=>response(compressed,{'content-encoding':'gzip','content-length':String(compressed.length)})});assert.deepEqual(fs.readFileSync(out),body);assert.equal(receipt.archiveBytes,body.length);assert.ok(events.some(e=>e.stage==='verify'));});
+test('download refuses hostile redirect before requesting its destination',async t=>{const root=fixture(t);let calls=0;await assert.rejects(internal.download(path.join(root,'a.zip'),desc(Buffer.from('expected')),{onProgress:quiet,request:async()=>{calls++;return response(Buffer.alloc(0),{location:'https://evil.example/archive'},302);}}),/官方地址/);assert.equal(calls,1);assert.equal(fs.existsSync(path.join(root,'a.zip')),false);});
+test('hash mismatch, truncation, excessive size and unsupported encoding leave no archive',async t=>{const root=fixture(t),body=Buffer.from('pinned');for(const [sent,headers] of [[Buffer.from('wrong'),{}],[body,{'content-length':'999'}],[body,{'content-length':String(200*1024*1024)}],[body,{'content-encoding':'br'}]]){const file=path.join(root,crypto.randomBytes(4).toString('hex'));await assert.rejects(internal.download(file,desc(body),{onProgress:quiet,request:async()=>response(sent,headers)}));assert.equal(fs.existsSync(file),false);}});
+test('download cancellation terminates streams and removes partial file',async t=>{const root=fixture(t),controller=new AbortController(),body=Buffer.from('pinned'),stream=new PassThrough();stream.statusCode=200;stream.headers={};const file=path.join(root,'partial.zip');const pending=internal.download(file,desc(body),{onProgress:quiet,signal:controller.signal,request:async()=>stream});setTimeout(()=>{stream.write('part');controller.abort();},10);await assert.rejects(pending);assert.equal(fs.existsSync(file),false);assert.equal(stream.destroyed,true);});
+test('cancellation before response headers returns promptly and destroys a late response',async t=>{const root=fixture(t),controller=new AbortController(),body=Buffer.from('pinned'),late=response(body),file=path.join(root,'late.zip');let deliver;const pending=internal.download(file,desc(body),{onProgress:quiet,signal:controller.signal,request:()=>new Promise(resolve=>{deliver=resolve;})});await new Promise(resolve=>setImmediate(resolve));controller.abort();await assert.rejects(pending,/取消/);deliver(late);await new Promise(resolve=>setImmediate(resolve));assert.equal(late.destroyed,true);assert.equal(fs.existsSync(file),false);});
+test('slow response headers may wait for hours and still complete the pinned download',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date']});
+ const root=fixture(t),body=Buffer.from('pinned'),file=path.join(root,'slow-headers.zip');let deliver,settled=false;
+ const pending=internal.download(file,desc(body),{onProgress:quiet,request:()=>new Promise(resolve=>{deliver=resolve;})});pending.then(()=>{settled=true;},()=>{settled=true;});
+ await new Promise(resolve=>setImmediate(resolve));t.mock.timers.tick(2*60*60*1000);await new Promise(resolve=>setImmediate(resolve));assert.equal(settled,false);
+ deliver(response(body));await pending;assert.deepEqual(fs.readFileSync(file),body);
+});
+test('long quiet gaps do not abort, retry or discard a slow complete transfer',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date']});
+ const root=fixture(t),body=Buffer.from('abcdefgh'),file=path.join(root,'slow.zip'),stream=new PassThrough(),events=[];stream.statusCode=200;stream.headers={};let failure,calls=0;
+ const pending=internal.download(file,desc(body),{onProgress:e=>events.push(e),request:async()=>{calls++;return stream;}});pending.catch(e=>{failure=e;});await new Promise(resolve=>setImmediate(resolve));
+ for(const byte of body){t.mock.timers.tick(2*60*60*1000);await new Promise(resolve=>setImmediate(resolve));assert.equal(failure,undefined);assert.equal(stream.destroyed,false);stream.write(Buffer.from([byte]));}
+ stream.end();await pending;assert.deepEqual(fs.readFileSync(file),body);assert.equal(calls,1);assert.equal(events.filter(e=>e.stage==='retry').length,0);
+});
+test('transient reset retries from zero via the reviewed official alternate and still verifies the complete hash',async t=>{
+ const root=fixture(t),body=Buffer.from('pinned whole body'),file=path.join(root,'retry.zip'),urls=[],events=[];
+ const receipt=await internal.download(file,desc(body),{onProgress:e=>events.push(e),retryDelayMs:0,request:async url=>{urls.push(url);if(urls.length===1){const stream=new PassThrough();stream.statusCode=200;stream.headers={};setImmediate(()=>{stream.write('part');stream.destroy(Object.assign(Error('reset'),{code:'ECONNRESET'}));});return stream;}return response(body,{'content-length':String(body.length)});}});
+ assert.deepEqual(urls,installer.catalog().allowedURLs);assert.equal(receipt.archiveSHA256,desc(body).sha256);assert.deepEqual(fs.readFileSync(file),body);assert.equal(events.filter(e=>e.stage==='retry').length,1);
+});
+test('certificate, integrity, cancellation and unapproved redirect failures never try another endpoint',async t=>{
+ const root=fixture(t),body=Buffer.from('pinned');
+ for(const request of [async()=>{throw Object.assign(Error('certificate'),{code:'CERT_HAS_EXPIRED'});},async()=>response(Buffer.from('wrong')),async()=>response('',{location:'https://unreviewed.invalid/plugin'},302)]){
+  let calls=0;await assert.rejects(internal.download(path.join(root,crypto.randomBytes(4).toString('hex')),desc(body),{onProgress:quiet,retryDelayMs:0,request:async(...args)=>{calls++;return request(...args);}}));assert.equal(calls,1);
+ }
+ const abort=new AbortController();let calls=0;
+ await assert.rejects(internal.download(path.join(root,'cancel-retry.zip'),desc(body),{signal:abort.signal,retryDelayMs:1000,onProgress:e=>{if(e.stage==='retry')abort.abort();},request:async()=>{calls++;throw Object.assign(Error('reset'),{code:'ECONNRESET'});}}),/取消/);assert.equal(calls,1);
+});
+test('a header wait remains cancellable after an arbitrarily long delay and destroys a late response',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date']});
+ const root=fixture(t),body=Buffer.from('pinned'),controller=new AbortController();let deliver,calls=0;
+ const pending=internal.download(path.join(root,'headers.zip'),desc(body),{signal:controller.signal,onProgress:quiet,request:()=>{calls++;return new Promise(resolve=>{deliver=resolve;});}});pending.catch(()=>{});
+ await new Promise(resolve=>setImmediate(resolve));t.mock.timers.tick(24*60*60*1000);await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);
+ controller.abort();await assert.rejects(pending,/取消/);const late=response(body);deliver(late);await new Promise(resolve=>setImmediate(resolve));assert.equal(late.destroyed,true);assert.equal(fs.existsSync(path.join(root,'headers.zip')),false);
+});
+function zipDirectory(name,mode=0o100644){const n=Buffer.from(name),central=Buffer.alloc(46+n.length);central.writeUInt32LE(0x02014b50);central.writeUInt16LE(n.length,28);central.writeUInt32LE((mode<<16)>>>0,38);n.copy(central,46);const end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(central.length,12);return Buffer.concat([central,end]);}
+test('archive directory rejects traversal, symbolic links and corrupt central directory before ditto',t=>{const root=fixture(t);for(const [name,mode] of [['../escape',0o100644],['extension/package.json',0o120777],['/absolute',0o100644],['extension\\escape',0o100644]]){const file=path.join(root,crypto.randomBytes(4).toString('hex'));fs.writeFileSync(file,zipDirectory(name,mode));assert.throws(()=>internal.inspectArchive(file));}const file=path.join(root,'broken');fs.writeFileSync(file,'not a zip');assert.throws(()=>internal.inspectArchive(file));});
+test('real ditto preserves pinned vendor execute bits even under a private umask',async t=>{const root=fixture(t),source=path.join(root,'source'),archive=path.join(root,'fixture.zip'),destination=path.join(root,'unpacked');fs.mkdirSync(source);fs.writeFileSync(path.join(source,'payload'),'fixture data only',{mode:0o755});require('node:child_process').execFileSync('/usr/bin/ditto',['-c','-k',source,archive]);const old=process.umask(0o077);try{await internal.extract(archive,destination);assert.equal(fs.statSync(path.join(destination,'payload')).mode&0o111,0o111);}finally{process.umask(old);}assert.equal(installer.catalog().treeHash,'70fdc08ef6087043e92ad0d0c66596a3022f6b9bc4e0e83143f5f7716c646d75');});
+test('live lock rejects concurrent preparation and dead/reused process lock recovers owned stage',t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});const p=internal.paths();fs.mkdirSync(p.base,{recursive:true});const lock=internal.claimLock(p);assert.throws(()=>internal.claimLock(p),/正在准备/);lock.release();const stage=fs.mkdtempSync(path.join(p.base,'.stage-'));cfg.writeJSON(p.lock,{schema:1,pid:process.pid,uid:process.getuid(),birth:'old-process-birth',token:'a'.repeat(32),stage});const recovered=internal.claimLock(p);assert.equal(fs.existsSync(stage),false);recovered.release();assert.equal(fs.existsSync(p.lock),false);});
+test('invalid or symbolic lock is preserved rather than deleting arbitrary files',t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});const p=internal.paths();fs.mkdirSync(p.base,{recursive:true});fs.writeFileSync(p.lock,'bad',{mode:0o600});assert.throws(()=>internal.claimLock(p));assert.equal(fs.readFileSync(p.lock,'utf8'),'bad');fs.rmSync(p.lock);const other=path.join(root,'keep');fs.writeFileSync(other,'keep');fs.symlinkSync(other,p.lock);assert.throws(()=>internal.claimLock(p));assert.equal(fs.readFileSync(other,'utf8'),'keep');});
+test('cache is reaudited offline; tree tampering and symlink caches fail closed',async t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});const p=internal.paths(),c=installer.catalog();fs.mkdirSync(p.extension,{recursive:true});const item=path.join(p.extension,'payload');fs.writeFileSync(item,'original');const deps={audit:()=>({version:c.version,treeHash:fs.readFileSync(item,'utf8')==='original'?c.treeHash:cfg.hash(fs.readFileSync(item))}),inspectBinary:()=>({version:c.version,binaryHash:c.binarySHA256}),request:async()=>{throw Error('must stay offline');}};cfg.writeJSON(p.receipt,{schema:1,version:c.version,platform:c.platform,archiveSHA256:c.sha256,archiveBytes:c.archiveBytes,source:c.source,treeHash:c.treeHash});assert.equal(installer.status(deps).ready,true);assert.equal((await installer.install({onProgress:quiet},deps)).cached,true);fs.writeFileSync(item,'changed');assert.equal(installer.status(deps).ready,false);await assert.rejects(installer.install({onProgress:quiet},deps),/must stay offline/);assert.equal(fs.readFileSync(item,'utf8'),'changed');assert.equal(fs.existsSync(p.lock),false);});
+test('failed download clears owned stage/lock and retry can start again',async t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});let calls=0;const deps={request:async()=>{calls++;throw Error('offline');}};for(let i=0;i<2;i++)await assert.rejects(installer.install({onProgress:quiet},deps),/offline/);assert.equal(calls,2);assert.deepEqual(fs.readdirSync(internal.paths().base),[]);});
+async function interruptedChild(t,root,signal){
+ const {spawn}=require('node:child_process');const entry=path.resolve(__dirname,'../runtime/extension-installer.cjs');
+ const script=`const installer=require(${JSON.stringify(entry)}),{PassThrough}=require('node:stream');installer.install({onProgress:e=>{if(e.stage==='download')process.stdout.write('WAITING\\n');}},{request:async()=>{const response=new PassThrough();response.statusCode=200;response.headers={};return response;}}).catch(()=>{if(!process.exitCode)process.exitCode=1;});`;
+ const child=spawn(process.execPath,['-e',script],{env:{...process.env,CAC_HOME:root},stdio:['ignore','pipe','pipe']});t.after(()=>{try{child.kill('SIGKILL');}catch{}});
+ await new Promise((resolve,reject)=>{let output='',error='';const timeout=setTimeout(()=>reject(Error('Installer child did not start: '+error)),5000);child.stderr.on('data',b=>{error+=b;});child.stdout.on('data',b=>{output+=b;if(output.includes('WAITING\n')){clearTimeout(timeout);resolve();}});child.once('exit',(code)=>{clearTimeout(timeout);reject(Error('Installer child exited before download: '+code+' '+error));});});
+ const closed=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Installer child did not stop')),5000);child.once('close',(code,actualSignal)=>{clearTimeout(timeout);resolve({code,signal:actualSignal});});});child.kill(signal);return closed;
+}
+test('real installer child handles SIGTERM cleanup and permits a clean retry',async t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});assert.deepEqual(await interruptedChild(t,root,'SIGTERM'),{code:143,signal:null});assert.deepEqual(fs.readdirSync(internal.paths().base),[]);await assert.rejects(installer.install({onProgress:quiet},{request:async()=>{throw Error('retry reached download');}}),/retry reached download/);assert.deepEqual(fs.readdirSync(internal.paths().base),[]);});
+test('real installer child killed during download leaves recoverable owned lock and stage',async t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});assert.deepEqual(await interruptedChild(t,root,'SIGKILL'),{code:null,signal:'SIGKILL'});const p=internal.paths();assert.equal(fs.existsSync(p.lock),true);assert.ok(fs.readdirSync(p.base).some(name=>name.startsWith('.stage-')));await assert.rejects(installer.install({onProgress:quiet},{request:async()=>{throw Error('recovered download');}}),/recovered download/);assert.deepEqual(fs.readdirSync(p.base),[]);});
+test('concurrent real stale-lock reclaimers preserve exactly one new owner',async t=>{const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});const p=internal.paths();fs.mkdirSync(p.base,{recursive:true});cfg.writeJSON(p.lock,{schema:1,pid:process.pid,uid:process.getuid(),birth:'previous-process',token:'b'.repeat(32)});const {spawn}=require('node:child_process'),entry=path.resolve(__dirname,'../runtime/extension-installer.cjs');const script=`const t=require(${JSON.stringify(entry)})._testing;let lock;process.on('message',message=>{if(message==='start'){try{lock=t.claimLock(t.paths());process.send({ok:true,pid:process.pid});}catch(e){process.send({ok:false});process.disconnect();}}else if(message==='release'){lock.release();process.disconnect();}});`;
+ const children=Array.from({length:4},()=>spawn(process.execPath,['-e',script],{env:{...process.env,CAC_HOME:root},stdio:['ignore','ignore','ignore','ipc']}));t.after(()=>children.forEach(child=>{try{child.kill('SIGKILL');}catch{}}));
+ const results=children.map(child=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Lock claimant stalled')),5000);child.once('message',result=>{clearTimeout(timer);resolve(result);});child.once('error',reject);}));children.forEach(child=>child.send('start'));const outcomes=await Promise.all(results),winners=outcomes.filter(result=>result.ok);assert.equal(winners.length,1);assert.equal(cfg.readJSON(p.lock).pid,winners[0].pid);const winner=children.find(child=>child.pid===winners[0].pid);const released=new Promise(resolve=>winner.once('exit',resolve));winner.send('release');await released;assert.equal(fs.existsSync(p.lock),false);assert.equal(fs.existsSync(p.lock+'.claim'),false);
+});
+
+test('local import refuses non-VSIX, unknown and relative files without installing anything',async t=>{
+ const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});
+ await assert.rejects(installer.importLocal('relative.vsix',{onProgress:quiet}),/请选择插件安装文件/);
+ const text=path.join(root,'notes.vsix');fs.writeFileSync(text,'this is not an archive at all');await assert.rejects(installer.importLocal(text,{onProgress:quiet}),/不是插件安装包/);
+ const zip=path.join(root,'unknown.vsix');fs.writeFileSync(zip,Buffer.concat([Buffer.from([0x50,0x4b,0x03,0x04]),Buffer.alloc(26),zipDirectory('extension/package.json',0o100644)]));
+ await assert.rejects(installer.importLocal(zip,{onProgress:quiet}),/不是 CC Care 认识/);
+ const gz=path.join(root,'unknown-gzip.vsix');fs.writeFileSync(gz,zlib.gzipSync(fs.readFileSync(zip)));
+ await assert.rejects(installer.importLocal(gz,{onProgress:quiet}),/不是 CC Care 认识/);
+ const truncated=path.join(root,'truncated.vsix');fs.writeFileSync(truncated,zlib.gzipSync(crypto.randomBytes(8192)).subarray(0,4000));
+ await assert.rejects(installer.importLocal(truncated,{onProgress:quiet}),/已损坏或不完整/);
+ const link=path.join(root,'link.vsix');fs.symlinkSync(zip,link);await assert.rejects(installer.importLocal(link,{onProgress:quiet}));
+ assert.equal(fs.existsSync(path.join(root,'software')),false);
+});
+test('only pinned archives map to a version; the container panel pin is container-only',()=>{
+ const versions=require('../runtime/program-catalog.cjs');
+ for(const v of versions.downloadable){const d=versions.descriptor(v);assert.equal(internal.versionForArchive(d.sha256,d.archiveBytes),v);assert.equal(internal.versionForArchive(d.sha256,d.archiveBytes+1),null);assert.ok(!d.containerOnly);}
+ for(const v of versions.containerPanelVersions){const d=versions.descriptor(v);assert.equal(d.containerOnly,true);assert.equal(internal.versionForArchive(d.sha256,d.archiveBytes),v);assert.ok(!versions.downloadable.includes(v));assert.ok(!versions.versions.includes(v),'container-only pin must not become a native supported version');}
+ assert.equal(internal.versionForArchive('0'.repeat(64),1),null);
+});
+// Real vendor file, supplied by path only (never stored in the repository).
+test('real 2.1.354 VSIX imports through the pinned path, gzip-wrapped as served',{skip:!process.env.CAC_TEST_VSIX_2_1_354&&'set CAC_TEST_VSIX_2_1_354 to the official file'},async t=>{
+ const root=fixture(t),old=process.env.CAC_HOME;process.env.CAC_HOME=root;t.after(()=>{if(old===undefined)delete process.env.CAC_HOME;else process.env.CAC_HOME=old;});
+ const events=[];const r=await installer.importLocal(process.env.CAC_TEST_VSIX_2_1_354,{onProgress:e=>events.push(e.stage)});
+ assert.equal(r.ready,true);assert.equal(r.version,'2.1.354');assert.equal(r.containerOnly,true);assert.ok(events.includes('import')&&events.includes('reading')&&!events.includes('download'));
+ assert.equal(installer.status({},'2.1.354').ready,true);
+ const again=await installer.importLocal(process.env.CAC_TEST_VSIX_2_1_354,{onProgress:quiet});assert.equal(again.cached,true);
+});

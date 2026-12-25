@@ -1,0 +1,117 @@
+{
+  "name": "cc-care",
+  "version": "2.0.0-preview.109",
+  "description": "Open-source macOS app & CLI for running Claude Code inside air-gapped Apple Virtualization Linux containers with pinned exit routes, fail-closed Guard, isolated device identities, and controlled host bridge.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hunter-Ght/cc-care.git"
+  },
+  "homepage": "https://github.com/Hunter-Ght/cc-care#readme",
+  "bugs": {
+    "url": "https://github.com/Hunter-Ght/cc-care/issues"
+  },
+  "bin": {
+    "cc-care": "bin/cac.cjs",
+    "cac": "bin/cac.cjs"
+  },
+  "files": [
+    "cac",
+    "cac-legacy",
+    "cac.ps1",
+    "cac.cmd",
+    "runtime",
+    "bin",
+    "src",
+    "cac-dns-guard.js",
+    "fingerprint-hook.js",
+    "relay.js",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "UPSTREAM.md",
+    "AGENTS.md",
+    "docs/deployment/DEPLOY_MACOS_CLASH_VERGE.md",
+    "examples/config.example.json",
+    "scripts/check.cjs",
+    "scripts/package-release.cjs",
+    "scripts/postinstall.js",
+    "vendor/mihomo-convert/manifest.json",
+    "vendor/mihomo-convert/main.go",
+    "vendor/mihomo-convert/go.mod",
+    "vendor/mihomo-convert/go.sum",
+    "vendor/mihomo-convert/LICENSE",
+    "vendor/mihomo-convert/NOTICE.md",
+    "vendor/mihomo/mihomo-v1.19.32-source.tar.gz",
+    "vendor/mihomo/manifest.json",
+    "vendor/mihomo/LICENSE",
+    "vendor/mihomo/NOTICE.md",
+    "legacy/README.upstream.md",
+    "test",
+    "npm-shrinkwrap.json",
+    "scripts/smoke-package.cjs",
+    "docs/verification/README.md",
+    "examples/network-policy.strict.example.json",
+    "examples/network-policy.fallback.example.json",
+    "examples/network-policy.preserve.example.json",
+    "docs/protection/NETWORK_PROTECTION.md",
+    "docs/protection/DEVICE_PRIVACY.md",
+    "scripts/verify-native-privacy.cjs",
+    "scripts/verify-offline-files.cjs",
+    "docs/protection/VSCODE_PROTECTION.md",
+    "scripts/verify-vscode-extension.cjs",
+    "scripts/verify-vscode-ui.cjs",
+    "docs/protection/BROWSER_LOGIN.md",
+    "scripts/verify-browser.cjs",
+    "docs/README.md",
+    "legacy/README.md"
+  ],
+  "scripts": {
+    "test": "node --test --test-timeout=60000 test/*.test.cjs",
+    "test:integration": "node --test test/integration/*.test.cjs",
+    "check": "node scripts/check.cjs",
+    "pack:release": "node scripts/package-release.cjs",
+    "test:package": "node scripts/smoke-package.cjs"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "anthropic",
+    "macos",
+    "apple-virtualization",
+    "container",
+    "isolation",
+    "privacy",
+    "proxy",
+    "mihomo",
+    "orca"
+  ],
+  "author": "Hunter-Ght & CC Care Contributors",
+  "license": "GPL-3.0",
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "jsonc-parser": "3.3.1",
+    "yaml": "2.9.1"
+  },
+  "bundledDependencies": [
+    "jsonc-parser",
+    "yaml"
+  ],
+  "contributors": [
+    "CC Care contributors"
+  ],
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "terser": "5.51.2"
+  },
+  "bundleDependencies": [
+    "jsonc-parser",
+    "yaml"
+  ]
+}

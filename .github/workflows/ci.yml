@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: sudo apt-get install -y shellcheck
+
+      - name: Lint shell scripts
+        run: |
+          shellcheck -s bash -S warning \
+            src/utils.sh \
+            src/cmd_*.sh \
+            src/dns_block.sh \
+            src/mtls.sh \
+            src/templates.sh \
+            src/main.sh \
+            build.sh
+
+  build-check:
+    name: Build consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rebuild and check for drift
+        run: |
+          cp cac-legacy cac-legacy.before
+          bash build.sh
+          if ! diff -q cac-legacy.before cac-legacy >/dev/null 2>&1; then
+            echo "::error::Built 'cac-legacy' differs from committed version. Run 'bash build.sh' and commit the result."
+            diff cac-legacy.before cac-legacy || true
+            exit 1
+          fi
+          echo "✓ Build output matches committed file"
+
+      - name: Run proxy regression checks
+        run: bash scripts/test-socks5h-probes.sh
+
+  macos-check:
+    name: macOS Runtime, Tests & Swift Typecheck
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+
+      - name: Check JS files parse correctly
+        run: |
+          node --check src/relay.js
+          node --check src/fingerprint-hook.js
+          echo "✓ All JS files parse successfully"
+
+      - name: Typecheck macOS SwiftUI app and helpers
+        run: |
+          APP_SWIFT=(
+            macos/CAC.swift macos/Controller.swift macos/AppUpdate.swift macos/AutoStart.swift
+            macos/DesktopViews.swift macos/Workbench.swift macos/ProjectStore.swift macos/ProjectActions.swift
+            macos/DesktopText.swift macos/LocalData.swift macos/BrowserReport.swift macos/NetworkPage.swift
+            macos/RegionReport.swift macos/RuntimeStore.swift macos/ProductNavigation.swift macos/RecoveryHub.swift
+            macos/ChangeFlow.swift macos/ScriptPreview.swift macos/ClashSetup.swift macos/ISPSource.swift
+            macos/TransitImport.swift macos/Subscriptions.swift macos/ProtectionReport.swift macos/ConnectionPage.swift
+            macos/RouteEditor.swift macos/DesignKit.swift macos/ClaudePage.swift macos/EnvironmentDeletion.swift
+            macos/StrictMode.swift macos/BackendMigration.swift macos/AppRouting.swift macos/ToolExits.swift
+            macos/SpeedTools.swift macos/ProgramReview.swift
+          )
+          xcrun swiftc -typecheck -target arm64-apple-macosx14.0 -parse-as-library "${APP_SWIFT[@]}" -framework SwiftUI -framework AppKit
+          xcrun swiftc -typecheck -target arm64-apple-macosx14.0 macos/NetworkHelper.swift
+          xcrun swiftc -typecheck -target arm64-apple-macosx14.0 macos/VZHelper.swift -framework Virtualization -framework Foundation
+          echo "✓ Swift typecheck passed"
+
+      - name: Run Swift UI state regression scripts
+        run: |
+          LIB_SWIFT=(
+            macos/Controller.swift macos/AppUpdate.swift macos/AutoStart.swift
+            macos/DesktopViews.swift macos/Workbench.swift macos/ProjectStore.swift macos/ProjectActions.swift
+            macos/DesktopText.swift macos/LocalData.swift macos/BrowserReport.swift macos/NetworkPage.swift
+            macos/RegionReport.swift macos/RuntimeStore.swift macos/ProductNavigation.swift macos/RecoveryHub.swift
+            macos/ChangeFlow.swift macos/ScriptPreview.swift macos/ClashSetup.swift macos/ISPSource.swift
+            macos/TransitImport.swift macos/Subscriptions.swift macos/ProtectionReport.swift macos/ConnectionPage.swift
+            macos/RouteEditor.swift macos/DesignKit.swift macos/ClaudePage.swift macos/EnvironmentDeletion.swift
+            macos/StrictMode.swift macos/BackendMigration.swift macos/AppRouting.swift macos/ToolExits.swift
+            macos/SpeedTools.swift macos/ProgramReview.swift
+          )
+          for script in scripts/verify-strict-ui.swift scripts/verify-app-update-ui.swift; do
+            bin=$(mktemp /tmp/cccare-swift-verify.XXXXXX)
+            xcrun swiftc -target arm64-apple-macosx14.0 -parse-as-library "${LIB_SWIFT[@]}" "$script" -o "$bin" -framework SwiftUI -framework AppKit
+            "$bin"
+            rm -f "$bin"
+          done
+
+  windows:
+    name: Windows platform tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - run: npm ci --ignore-scripts
+
+      - name: Build Windows helper
+        shell: pwsh
+        run: |
+          Push-Location windows-native/cmd/cccare-win-helper
+          go build -trimpath -buildvcs=false -o "$env:RUNNER_TEMP\cccare-win-helper.exe" .
+          Pop-Location
+
+      # Real Windows: process identity, NTFS ACLs, interfaces, environment
+      # creation and the support gate. Not a proxy, Claude or installer test.
+      - name: Windows tests
+        shell: pwsh
+        env:
+          CAC_WIN_HELPER: ${{ runner.temp }}\cccare-win-helper.exe
+        run: |
+          $env:CAC_HOME = Join-Path $env:RUNNER_TEMP "cac-home"
+          node --test test/windows-platform.test.cjs test/windows-native.test.cjs test/platform-support.test.cjs
+
+      - name: Stage Windows core (cross-check)
+        shell: pwsh
+        run: |
+          $env:CAC_GO = (Get-Command go).Source
+          node scripts/windows/stage-win-core.cjs "$env:RUNNER_TEMP\win-stage"

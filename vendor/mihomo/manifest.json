@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "version": "v1.19.32",
+  "platform": "darwin-arm64",
+  "sha256": "94a386ec0149080deadd86b1f667363bde3c70f7489dba3258e52c56fc9a6d66",
+  "archiveSha256": "3312a6780652c622890fd4357c6a853bbf865464fd047ac7b7f52dab8de18652",
+  "sourceSha256": "ab130b7fab3893d01aa44c0d39be34a26da716c1d36832fbac9fa054a1d862a0",
+  "sourceArchive": "mihomo-v1.19.32-source.tar.gz",
+  "source": "https://github.com/MetaCubeX/mihomo/tree/v1.19.32",
+  "binarySource": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.32/mihomo-darwin-arm64-v1.19.32.gz",
+  "license": "GPL-3.0",
+  "modified": false
+}

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "work",
+  "mode": "guarded",
+  "binaryPolicy": "bundled",
+  "binary": "/absolute/path/on/target/mac/to/claude",
+  "telemetry": "stealth",
+  "configDir": "/absolute/home/on/target/mac/.cac/envs/work/.claude",
+  "upstream": "http://127.0.0.1:17899",
+  "guardPort": 17900,
+  "controller": {
+    "socketPath": "/var/run/clash-verge-service/users/LOCAL_UID/verge-mihomo.sock",
+    "secretFile": "/absolute/home/on/target/mac/.cac/secrets/controller"
+  },
+  "expectedNode": "EXACT_LEAF_NAME_FROM_TARGET_MAC",
+  "expectedCountry": "US",
+  "routeRoot": null,
+  "requireTun": true,
+  "probeUrl": "https://www.cloudflare.com/cdn-cgi/trace",
+  "intervalMs": 5000,
+  "ttlMs": 15000,
+  "timeoutMs": 5000,
+  "rulesHostSuffixes": [],
+  "processFirewall": "disabled"
+}

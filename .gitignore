@@ -1,0 +1,57 @@
+.DS_Store
+.npmrc
+node_modules/
+*.swp
+*.swo
+*~
+
+# build artifacts (root-level copies from src/)
+/fingerprint-hook.js
+/relay.js
+
+# docker & local runtime state
+docker/.env
+data/
+CLAUDE.local.md
+dist/
+*.tgz
+
+# Local editor / browser automation state
+.vscode/
+.playwright-mcp/
+*.log
+__pycache__/
+*.pyc
+.build/
+.swiftpm/
+
+# Local credentials and deployment state (keep public examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+.cac/
+
+# Exported applications, installers and vendor plugin downloads
+*.app/
+*.dmg
+*.zip
+*.vsix
+*.dSYM/
+
+# Fetched or locally built GPL proxy engine binaries (see scripts/fetch-engines.sh)
+vendor/mihomo/mihomo
+vendor/mihomo/*.exe
+vendor/mihomo-convert/cccare-convert
+vendor/mihomo-convert/.build/
+
+# Windows Tauri / Go build outputs
+windows-app/node_modules/
+windows-app/dist/
+windows-app/src-tauri/target/
+windows-app/src-tauri/resources/
+windows-app/src-tauri/gen/

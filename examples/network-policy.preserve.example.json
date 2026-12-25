@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "ipv6": "disable",
+  "runtimeConfigFile": "/absolute/path/to/target-mac/generated/clash-verge.yaml",
+  "dns": {
+    "mode": "preserve"
+  }
+}
