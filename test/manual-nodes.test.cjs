@@ -14,7 +14,9 @@ const YAML = require('yaml');
 
 function fixture(t) {
   const prev = process.env.CAC_HOME;
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cccare-manual-nodes-')));
+  // The nested controller socket must also fit under macOS CI's long TMPDIR.
+  const tempRoot = process.platform === 'darwin' ? '/private/tmp' : os.tmpdir();
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'ccmanual-')));
   process.env.CAC_HOME = dir;
   t.after(() => {
     if (prev === undefined) delete process.env.CAC_HOME;
