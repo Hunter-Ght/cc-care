@@ -17,6 +17,8 @@ const dockerClient = require('../runtime/docker-engine-client.cjs');
 const claudeCli = require('../runtime/container-cli.cjs');
 const orca = require('../runtime/orca-integration.cjs');
 const activeEnv = require('../runtime/active-environment.cjs');
+const release = require('../runtime/release.cjs');
+const storage = require('../runtime/storage.cjs');
 
 const hasSqlite3 = (() => {
   try { cp.execFileSync('/usr/bin/sqlite3', ['--version'], { stdio: 'pipe' }); return true; } catch { return false; }
@@ -545,7 +547,7 @@ test('orca-integration status/apply: read-only audit, running refusal, schema/ha
   const initialSettings = {
     claudeOAuthUsageEnabled: true,
     agentCmdOverrides: { codex: '/usr/local/bin/codex' },
-    agentDefaultArgs: { claude: '--dangerously-skip-permissions --model sonnet' },
+    agentDefaultArgs: { claude: '--dangerously-skip-permissions --model sonnet --settings "/tmp/My  Project/settings.json"' },
     agentPermissionDefault: 'full-access',
     agentPermissionOverrides: {},
     nativeChatPermissionMode: 'full-access',
@@ -599,7 +601,7 @@ test('orca-integration status/apply: read-only audit, running refusal, schema/ha
   assert.equal(afterDb.settings.claudeOAuthUsageEnabled, false);
   assert.equal(afterDb.settings.agentCmdOverrides.codex, '/usr/local/bin/codex');
   assert.equal(afterDb.settings.agentCmdOverrides.claude, orca.shellQuoteCommand(pinned));
-  assert.equal(afterDb.settings.agentDefaultArgs.claude, '--model sonnet');
+  assert.equal(afterDb.settings.agentDefaultArgs.claude, '--model sonnet --settings "/tmp/My  Project/settings.json"');
   assert.equal(afterDb.settings.agentPermissionOverrides.claude, 'ask');
   assert.equal(afterDb.settings.agentDefaultEnv.claude.CLAUDE_CONFIG_DIR, undefined);
   assert.equal(afterDb.settings.agentDefaultEnv.claude.KEEP_ME, '1');
@@ -611,13 +613,39 @@ test('orca-integration status/apply: read-only audit, running refusal, schema/ha
   assert.equal(resNoop.alreadyConfigured, true);
 
   // 5. Switching to active-follow mode generates ~/.cac/bin/claude-active (0700) and binds Orca to it
-  const resActive = orca.apply(c.name, { mode: 'active', safePermissions: true }, { ...offlineDeps, entry: path.join(__dirname, '..', 'bin', 'cac.cjs') });
+  const resActive = orca.apply(c.name, { mode: 'active', safePermissions: true }, offlineDeps);
   assert.equal(resActive.applied, true);
   assert.equal(resActive.status.ready, true);
   assert.equal(resActive.status.binding, 'active-follow');
   assert.equal(resActive.status.activeLauncherReady, true);
   const activeScript = fs.readFileSync(orca.activeLauncherPath(), 'utf8');
   assert.match(activeScript, /run-active -- "\$@"/);
+
+  const start = cp.spawnSync(resActive.status.activeLauncher, [], { encoding: 'utf8' });
+  assert.equal(start.status, 1);
+  assert.match(start.stderr, /没有运行中的 CC Care Guard/);
+  const unusedId = 'old-' + 'a'.repeat(16);
+  const unused = path.join(cfg.home(), 'releases', unusedId);
+  fs.mkdirSync(unused, { mode: 0o700 });
+  fs.writeFileSync(path.join(unused, '.complete'), unusedId);
+  const storageDeps = { processes: () => '', homedir: () => tmp };
+  const scan = storage.scan(storageDeps);
+  assert.deepEqual(scan.warnings, []);
+  assert.deepEqual(scan.items.find(item => item.relative === path.join('releases', release.identity())).references,
+    ['Orca 活跃环境启动器']);
+  assert.equal(storage.autoPrune(storageDeps).completed, 1);
+  assert.equal(fs.existsSync(unused), false);
+  assert.equal(fs.existsSync(release.runtimeEntry()), true);
+
+  // A previously generated launcher could point to the release directory instead of the CLI.
+  fs.writeFileSync(resActive.status.activeLauncher, activeScript.replace(release.runtimeEntry(), path.dirname(path.dirname(release.runtimeEntry()))));
+  const broken = orca.status(c.name, offlineDeps);
+  assert.equal(broken.ready, false);
+  assert.ok(broken.issues.some(issue => issue.code === 'launcher-not-ready'));
+  const repaired = orca.apply(c.name, { mode: 'active' }, offlineDeps);
+  assert.equal(repaired.applied, true);
+  assert.equal(repaired.status.ready, true);
+  assert.equal(repaired.backupPath, null);
 
   // 6. Corrupted hash or split settings domain MUST fail closed without touching DB
   const corruptDb = path.join(tmp, 'corrupt', 'profiles', 'local-default', 'profile-state.db');
@@ -659,12 +687,21 @@ test('orca-integration status/apply: read-only audit, running refusal, schema/ha
     /同时有 2 个环境/
   );
 
+  strict.setBackend(c.name, 'native', { withLock: f => f() });
+  activeEnv.claim(c, { pid: process.pid });
+  try {
+    await assert.rejects(orca.runActive([]), /只能启动有 Guard 保护的隔离容器环境/);
+  } finally {
+    activeEnv.release(c, { pid: process.pid });
+    strict.setBackend(c.name, 'container', { withLock: f => f() });
+  }
+
   let delegated = null;
   activeEnv.claim(c, { pid: process.pid });
   const runCode = await orca.runActive(['--input-format', 'stream-json', '--output-format', 'stream-json'], {
     launch: {
-      run: async (loaded, args, vscode) => {
-        delegated = { env: loaded.name, args, vscode };
+      run: async (loaded, args, vscode, options) => {
+        delegated = { env: loaded.name, args, vscode, options };
         return 0;
       }
     }
@@ -673,6 +710,17 @@ test('orca-integration status/apply: read-only audit, running refusal, schema/ha
   assert.deepEqual(delegated, {
     env: c.name,
     args: ['--input-format', 'stream-json', '--output-format', 'stream-json'],
-    vscode: false
+    vscode: false,
+    options: { requireContainer: true }
   });
 }));
+
+
+test('Orca permission cleanup preserves quoted values, escaped spaces and positional arguments', () => {
+  const preserved = '--settings "/tmp/My  Project/settings.json" --append-system-prompt "mention --dangerously-skip-permissions here"';
+  assert.equal(orca.stripSkipPermissionsArg(preserved), preserved);
+  assert.equal(orca.stripSkipPermissionsArg(`'--allow-dangerously-skip-permissions' ${preserved}`), preserved);
+  assert.equal(orca.stripSkipPermissionsArg('-- --dangerously-skip-permissions'), '-- --dangerously-skip-permissions');
+  const escaped = String.raw`--settings /tmp/My\  Project/settings.json`;
+  assert.equal(orca.stripSkipPermissionsArg(`${escaped} --dangerously-skip-permissions`), escaped);
+});

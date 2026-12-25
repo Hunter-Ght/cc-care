@@ -69,15 +69,17 @@ async function runUnderLease(c, args, vscode = false) {
     child.on('exit', (code, sig) => { cleanupPrivacy(); for (const [s, handler] of Object.entries(handlers)) process.off(s, handler); if(registrationError)reject(registrationError);else resolve(code ?? (sig === 'SIGINT' ? 130 : 143)); });
   });
 }
-async function run(c,args,vscode=false) {
+async function run(c,args,vscode=false,{requireContainer=false}={}) {
   const release=require('./data-access.cjs').acquire(c,{shared:true});
   let releaseEnvironment,releaseKeepawake=()=>{};try {releaseEnvironment=require('./environment-sessions.cjs').acquire(c,{role:'cli'});
-    try{releaseKeepawake=require('./keepawake.cjs').acquireForTask();}catch{}
     // Container backend: every entry (terminal, local hosts such as Cindy, the
     // dedicated VSCode panel) runs the Linux Claude in this environment's
     // isolated container; the macOS binary is never started.
     const strict=require('./strict-container.cjs');
-    if(strict.backend(c.name)==='container'){require('./connection-safety.cjs').managedEntry(c,{container:true});return await strict.exec(c,process.cwd(),args,{vscode,environmentHeld:true});}
+    const backend=strict.backend(c.name);
+    if(requireContainer&&(backend!=='container'||c.mode!=='guarded'))throw Error('Orca 跟随模式只能启动有 Guard 保护的隔离容器环境');
+    try{releaseKeepawake=require('./keepawake.cjs').acquireForTask();}catch{}
+    if(backend==='container'){require('./connection-safety.cjs').managedEntry(c,{container:true});return await strict.exec(c,process.cwd(),args,{vscode,environmentHeld:true});}
     return await runUnderLease(c,args,vscode);}finally{try{releaseKeepawake();}catch{}releaseEnvironment?.();release();}
 }
 module.exports = { environment, binary, run };
