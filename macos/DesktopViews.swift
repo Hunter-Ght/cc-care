@@ -28,6 +28,7 @@ struct MainView: View {
     @State private var refreshSpinCount=0
     @State var launchingProject:(path:String,mode:String)? = nil
     @State var vscodeFixProject:String? = nil
+    @State var workbenchShortcutPopover=false
     @State var cindyPopover=false
     @State var ultraMatePopover=false
     @Namespace var tabInk

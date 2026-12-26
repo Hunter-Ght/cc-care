@@ -533,6 +533,8 @@ struct EnvironmentSwitchBlocker:Identifiable {
     var statusMonitoring:Bool {statusMonitor != nil}
 
     let defaults:UserDefaults
+    private static let hiddenWorkbenchShortcutsKey = "cac.workbench.hiddenShortcuts"
+    @Published private var hiddenWorkbenchShortcuts: Set<String> = []
     private let commandSink:(([String])->Void)?
     // Fixtures with a command sink isolate login auto-start away from real ~/Library/LaunchAgents.
     let autoStart:CareAutoStart
@@ -575,6 +577,7 @@ struct EnvironmentSwitchBlocker:Identifiable {
         let resolvedAutoStart=autoStart ?? (commandSink==nil ? CareAutoStart():.fixture)
         self.autoStart=resolvedAutoStart
         self.autoStartState=resolvedAutoStart.inspect()
+        hiddenWorkbenchShortcuts = Set(defaults.stringArray(forKey: Self.hiddenWorkbenchShortcutsKey) ?? [])
         if let values = defaults.dictionary(forKey:"cac.fields") as? [String:String] {
             for (name,key) in fields { if let value=values[name] { self[keyPath:key]=value } }
         }
@@ -585,6 +588,27 @@ struct EnvironmentSwitchBlocker:Identifiable {
         restoreInitialConnectionDraft()
         reloadProjects()
     }
+    func isWorkbenchShortcutVisible(_ shortcut: WorkbenchShortcut) -> Bool {
+        !hiddenWorkbenchShortcuts.contains(shortcut.rawValue)
+    }
+
+    func setWorkbenchShortcutVisible(_ shortcut: WorkbenchShortcut, visible: Bool) {
+        var updated = hiddenWorkbenchShortcuts
+        if visible { updated.remove(shortcut.rawValue) }
+        else { updated.insert(shortcut.rawValue) }
+        saveWorkbenchShortcuts(updated)
+    }
+
+    func restoreWorkbenchShortcuts() {
+        saveWorkbenchShortcuts(hiddenWorkbenchShortcuts.subtracting(WorkbenchShortcut.allCases.map(\.rawValue)))
+    }
+
+    private func saveWorkbenchShortcuts(_ updated: Set<String>) {
+        guard updated != hiddenWorkbenchShortcuts else { return }
+        hiddenWorkbenchShortcuts = updated
+        defaults.set(updated.sorted(), forKey: Self.hiddenWorkbenchShortcutsKey)
+    }
+
     var fields: [String:ReferenceWritableKeyPath<Controller,String>] {
         ["env":\.env,"node":\.node,"nodeProvider":\.nodeProvider,"country":\.country,"socket":\.socket,"controllerURL":\.controllerURL,"proxyClient":\.proxyClient,"upstream":\.upstream,"port":\.port,"binary":\.binary,"extension":\.extensionPath,"script":\.script,"project":\.project,"firefox":\.firefox,"secret":\.secret,"policy":\.policy,"code":\.code]
     }

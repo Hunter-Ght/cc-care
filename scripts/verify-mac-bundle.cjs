@@ -4,7 +4,7 @@ const app = path.resolve(process.argv[2] || 'dist/CC Care.app'), resources = pat
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }));
 assert.equal(info.CFBundleIdentifier, 'local.cac.desktop', 'Existing preferences identity must remain stable');
-assert.equal(info.CFBundleName, 'CC Care'); assert.equal(info.CFBundleDisplayName, 'CC Care'); assert.equal(info.CFBundleExecutable, 'CCCare'); assert.equal(info.CFBundleShortVersionString, '0.37.23');
+assert.equal(info.CFBundleName, 'CC Care'); assert.equal(info.CFBundleDisplayName, 'CC Care'); assert.equal(info.CFBundleExecutable, 'CCCare'); assert.equal(info.CFBundleShortVersionString, '0.37.24');
 const edition = info.CCCareEdition; assert.equal(edition, 'open', 'CCCareEdition must be open');
 const engineManifest = JSON.parse(fs.readFileSync(path.join(resources, 'core/engine/manifest.json'))), engineName = require('../runtime/engine-artifact.cjs').executableName(engineManifest);
 const editionMarker = JSON.parse(fs.readFileSync(path.join(resources, 'core/engine/edition.json'))); assert.equal(editionMarker.schema, 1); assert.equal(editionMarker.edition, edition); assert.equal(editionMarker.appMajor, 1);

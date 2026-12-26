@@ -163,6 +163,52 @@ private struct WhatItMeansButton:View {
     }
 }
 
+enum WorkbenchShortcut: String, CaseIterable, Identifiable {
+    case terminal, web, orca, ultraMate, cindy
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .terminal: return "终端 CLI"
+        case .web: return "Claude 网页版"
+        case .orca: return "Orca"
+        case .ultraMate: return "UltraMate"
+        case .cindy: return "Cindy"
+        }
+    }
+
+    static func available(container: Bool) -> [Self] {
+        container ? allCases : [.terminal, .web]
+    }
+}
+
+struct WorkbenchShortcutSettings: View {
+    @EnvironmentObject private var m: Controller
+    let shortcuts: [WorkbenchShortcut]
+    let setVisible: (WorkbenchShortcut, Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("管理快捷入口").font(.headline)
+            Text("显示偏好适用于这台 Mac 上的所有环境。")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(shortcuts) { shortcut in
+                Toggle(shortcut.title, isOn: Binding(
+                    get: { m.isWorkbenchShortcutVisible(shortcut) },
+                    set: { setVisible(shortcut, $0) }
+                ))
+                .toggleStyle(.checkbox)
+            }
+            Divider()
+            Button("恢复全部", systemImage: "arrow.counterclockwise") { m.restoreWorkbenchShortcuts() }
+                .buttonStyle(.careQuietSmall)
+                .disabled(shortcuts.allSatisfy { m.isWorkbenchShortcutVisible($0) })
+        }
+        .padding(16)
+        .frame(width: 268, alignment: .leading)
+    }
+}
+
 extension MainView {
     var home:some View {
         VStack(alignment:.leading,spacing:20) {
@@ -360,84 +406,112 @@ extension MainView {
             }
         }
     }
-    /// Multi-client quick launch matrix so Orca, Cindy, Web, and Terminal users all have a direct first-screen entry.
-    var workbenchClients:some View {
-        let topProject=m.workbenchProjectRecords.first{$0.isDirectoryAvailable}
-        let orcaReady=m.orcaStatus?.ready == true
-        let orcaSubtitle:String = {
-            if let st=m.orcaStatus {
-                if st.ready {return st.bindingTitle}
-                if let issue=st.issues.first {return issue.title}
+    var workbenchClients: some View {
+        let shortcuts = WorkbenchShortcut.available(container: m.isContainerBackend)
+        let visible = shortcuts.filter { m.isWorkbenchShortcutVisible($0) }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("打开方式").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("管理快捷入口", systemImage: "slider.horizontal.3") { workbenchShortcutPopover.toggle() }
+                    .buttonStyle(.careQuietSmall)
+                    .popover(isPresented: $workbenchShortcutPopover, arrowEdge: .bottom) {
+                        WorkbenchShortcutSettings(shortcuts: WorkbenchShortcut.allCases, setVisible: setWorkbenchShortcutVisible)
+                            .environmentObject(m)
+                    }
             }
-            return m.installedOrcaAppURL() != nil ? "一键安全接入":"查看接入向导"
-        }()
-        return VStack(alignment:.leading,spacing:10) {
-            Text("打开方式").font(.system(size:14,weight:.semibold)).foregroundStyle(.secondary)
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:190),spacing:10,alignment:.top)],spacing:10) {
-                workbenchClientCard(
-                    icon:"terminal",
-                    title:topProject.map{"终端 · \($0.name)"} ?? "终端 CLI",
-                    detail:topProject != nil ? "在隔离容器里打开最近项目":"先选择一个项目文件夹",
-                    tone:topProject != nil && m.configurationCanLaunch ? .good:.neutral,
-                    disabled:m.busy || (topProject != nil && !m.configurationCanLaunch)
-                ) {
-                    if let p=topProject {launchingProject=(p.path,"cli");m.openProject(p.path,terminal:true)}
-                    else {m.chooseProject()}
-                }
-                workbenchClientCard(
-                    icon:"globe",
-                    title:"Claude 网页版",
-                    detail:m.browserWebCanLaunch ? "专用 Firefox · 独立 Cookie":"需先完成浏览器设置",
-                    tone:m.browserWebCanLaunch ? .good:.attention,
-                    disabled:m.busy || !m.browserWebCanLaunch
-                ) {m.openClaudeWeb()}
-                if m.isContainerBackend {
-                    workbenchClientCard(
-                        icon:"arrow.up.forward.app",
-                        title:orcaReady ? "Orca · 已接入":"接入 Orca",
-                        detail:orcaSubtitle,
-                        tone:orcaReady ? .good:.active,
-                        disabled:false
-                    ) {m.openOrcaSetup()}
-                    if !m.currentEnvironmentArchived {
-                        workbenchClientCard(
-                            icon: "link",
-                            title: "接入 UltraMate",
-                            detail: "打开应用与复制接入参数",
-                            tone: .neutral,
-                            disabled: false
-                        ) { ultraMatePopover.toggle() }
-                        .popover(isPresented: $ultraMatePopover, arrowEdge: .bottom) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("接入 UltraMate", systemImage: "link").font(.headline)
-                                UltraMateSetupView().environmentObject(m)
-                            }.padding(16).frame(width: 340, alignment: .leading)
-                        }
-                    }
-                    workbenchClientCard(
-                        icon:"sparkles",
-                        title:"接入 Cindy",
-                        detail:"安装 CC Care 随附插件",
-                        tone:.neutral,
-                        disabled:false
-                    ) {cindyPopover.toggle()}
-                    .popover(isPresented:$cindyPopover,arrowEdge:.bottom) {
-                        VStack(alignment:.leading,spacing:12) {
-                            Label("接入 Cindy",systemImage:"sparkles").font(.headline)
-                            Text("安装后，在 Cindy 新建本机任务，从聊天框下方的「CC Care · Claude」菜单选择模型。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                            CindyPluginInstallActions().environmentObject(m)
-                            Divider()
-                            DisclosureGroup("定制版 Cindy 启动器") {
-                                HStack(spacing:8) {
-                                    Button("复制当前启动器",systemImage:"doc.on.doc"){m.copyOrcaCommand();cindyPopover=false}
-                                        .buttonStyle(.careQuietSmall).disabled(m.orcaLauncher()==nil)
-                                    Button("复制 @active 启动器",systemImage:"arrow.triangle.2.circlepath"){m.ensureAndCopyOrcaActiveCommand();cindyPopover=false}
-                                        .buttonStyle(.careQuietSmall)
-                                }.padding(.vertical,6)
-                            }.font(.caption)
-                        }.padding(16).frame(width:330,alignment:.leading)
+            if visible.isEmpty {
+                CareGroup {
+                    CareItemRow(icon: "rectangle.stack", title: "当前没有显示快捷入口", detail: "可以在管理菜单中恢复需要的卡片。") {
+                        Button("恢复全部") { m.restoreWorkbenchShortcuts() }
                     }
                 }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10, alignment: .top)], spacing: 10) {
+                    ForEach(visible) { shortcut in
+                        workbenchShortcutCard(shortcut)
+                            .contextMenu {
+                                Button("从工作台隐藏", systemImage: "eye.slash") {
+                                    setWorkbenchShortcutVisible(shortcut, false)
+                                    m.showToast("已隐藏" + shortcut.title + "，可在「管理快捷入口」恢复")
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    private func setWorkbenchShortcutVisible(_ shortcut: WorkbenchShortcut, _ visible: Bool) {
+        if !visible {
+            if shortcut == .cindy { cindyPopover = false }
+            if shortcut == .ultraMate { ultraMatePopover = false }
+        }
+        m.setWorkbenchShortcutVisible(shortcut, visible: visible)
+    }
+
+    @ViewBuilder private func workbenchShortcutCard(_ shortcut: WorkbenchShortcut) -> some View {
+        switch shortcut {
+        case .terminal:
+            let topProject = m.workbenchProjectRecords.first { $0.isDirectoryAvailable }
+            workbenchClientCard(
+                icon:"terminal",
+                title:topProject.map{"终端 · \($0.name)"} ?? "终端 CLI",
+                detail:topProject != nil ? "在隔离容器里打开最近项目":"先选择一个项目文件夹",
+                tone:topProject != nil && m.configurationCanLaunch ? .good:.neutral,
+                disabled:m.busy || (topProject != nil && !m.configurationCanLaunch)
+            ) {
+                if let p=topProject {launchingProject=(p.path,"cli");m.openProject(p.path,terminal:true)}
+                else {m.chooseProject()}
+            }
+        case .web:
+            workbenchClientCard(
+                icon:"globe",
+                title:"Claude 网页版",
+                detail:m.browserWebCanLaunch ? "专用 Firefox · 独立 Cookie":"需先完成浏览器设置",
+                tone:m.browserWebCanLaunch ? .good:.attention,
+                disabled:m.busy || !m.browserWebCanLaunch
+            ) {m.openClaudeWeb()}
+        case .orca:
+            let status = m.orcaStatus
+            let ready = status?.ready == true
+            let subtitle = ready ? status?.bindingTitle : status?.issues.first?.title
+            workbenchClientCard(
+                icon:"arrow.up.forward.app",
+                title:ready ? "Orca · 已接入":"接入 Orca",
+                detail:subtitle ?? (m.installedOrcaAppURL() != nil ? "一键安全接入":"查看接入向导"),
+                tone:ready ? .good:.active,
+                disabled:false
+            ) {m.openOrcaSetup()}
+        case .ultraMate:
+            workbenchClientCard(
+                icon:"link", title:"接入 UltraMate", detail:"打开应用与复制接入参数", tone:.neutral, disabled:false
+            ) {ultraMatePopover.toggle()}
+            .popover(isPresented:$ultraMatePopover,arrowEdge:.bottom) {
+                VStack(alignment:.leading,spacing:12) {
+                    Label("接入 UltraMate",systemImage:"link").font(.headline)
+                    UltraMateSetupView().environmentObject(m)
+                }.padding(16).frame(width:340,alignment:.leading)
+            }
+        case .cindy:
+            workbenchClientCard(
+                icon:"sparkles", title:"接入 Cindy", detail:"安装 CC Care 随附插件", tone:.neutral, disabled:false
+            ) {cindyPopover.toggle()}
+            .popover(isPresented:$cindyPopover,arrowEdge:.bottom) {
+                VStack(alignment:.leading,spacing:12) {
+                    Label("接入 Cindy",systemImage:"sparkles").font(.headline)
+                    Text("安装后，在 Cindy 新建本机任务，从聊天框下方的「CC Care · Claude」菜单选择模型。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    CindyPluginInstallActions().environmentObject(m)
+                    Divider()
+                    DisclosureGroup("定制版 Cindy 启动器") {
+                        CareFlow(spacing:8) {
+                            Button("复制当前启动器",systemImage:"doc.on.doc"){m.copyOrcaCommand();cindyPopover=false}
+                                .buttonStyle(.careQuietSmall).disabled(m.orcaLauncher()==nil)
+                            Button("复制 @active 启动器",systemImage:"arrow.triangle.2.circlepath"){m.ensureAndCopyOrcaActiveCommand();cindyPopover=false}
+                                .buttonStyle(.careQuietSmall)
+                        }.padding(.vertical,6)
+                    }.font(.caption)
+                }.padding(16).frame(width:330,alignment:.leading)
             }
         }
     }
