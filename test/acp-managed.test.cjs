@@ -124,13 +124,14 @@ test('ACP applies only an advertised model and forwards an image as a Claude con
   const { sessionId } = (await create(c)).result;
   const select = value => c.request('session/set_config_option', { sessionId, configId: 'model', value });
   assert.equal((await select('unknown')).error.code, -32602);
-  assert.equal((await select('opus')).result.configOptions[0].currentValue, 'opus');
+  assert.equal((await select('claude-opus-5-6')).result.configOptions[0].currentValue, 'claude-opus-5-6');
+  assert.equal(c.calls.length, 0);
   const image = { type: 'image', mimeType: 'image/png', data: 'eA==' };
   const request = media => c.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Read this' }, media] });
   assert.equal((await request({ ...image, data: 'invalid!' })).error.code, -32602);
   assert.equal((await request(image)).result.stopReason, 'end_turn');
-  assert.deepEqual(c.calls[0].args.slice(-4), ['--model', 'opus', '--session-id', sessionId]);
-  assert.equal(c.records.get(sessionId).model, 'opus');
+  assert.deepEqual(c.calls[0].args.slice(-4), ['--model', 'claude-opus-5-6', '--session-id', sessionId]);
+  assert.equal(c.records.get(sessionId).model, 'claude-opus-5-6');
 });
 
 test('Guard refusal and remote workspace do not start a Claude process', async t => {
@@ -139,6 +140,9 @@ test('Guard refusal and remote workspace do not start a Claude process', async t
   assert.equal((await c.request('session/new', { cwd: '/fixture/project', mcpServers: [{ name: 'cindy_exec' }] })).error.code, -32602);
   const { sessionId } = (await create(c)).result;
   c.stopGuard();
+  const choice = await c.request('session/set_config_option', { sessionId, configId: 'model', value: 'claude-sonnet-5-6' });
+  assert.equal(choice.result.configOptions[0].currentValue, 'claude-sonnet-5-6');
+  assert.deepEqual(c.checked, ['work']);
   assert.equal((await prompt(c, sessionId)).error.code, -32001);
   assert.equal((await create(c)).error.code, -32001);
   assert.equal(c.calls.length, 0);
@@ -161,7 +165,17 @@ test('normal cac CLI exposes the ACP version and refuses without a running Guard
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const cli = path.join(__dirname, '..', 'bin', 'cac.cjs');
   const env = { PATH: process.env.PATH, HOME: home, CAC_HOME: path.join(home, '.cac') };
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [cli, 'acp', 'version'], { env })), { protocolVersion: 1, mode: 'managed' });
+  const { protocolVersion, mode, models } = JSON.parse(execFileSync(process.execPath, [cli, 'acp', 'version'], { env }));
+  assert.equal(protocolVersion, 1);
+  assert.equal(mode, 'managed');
+  assert.ok(models.some(model => model.id === 'claude-opus-5-6'));
+  assert.ok(models.some(model => model.id === 'claude-haiku-4-5-20251001'));
+  assert.equal(fs.existsSync(env.CAC_HOME), false);
+  const clientWithoutGuard = client(t);
+  await init(clientWithoutGuard);
+  const { configOptions } = (await create(clientWithoutGuard)).result;
+  assert.deepEqual(models, configOptions[0].options.map(({ value: id, name }) => ({ id, name })));
+  assert.equal(clientWithoutGuard.calls.length, 0);
   if (process.platform !== 'darwin') return;
   const child = spawn(process.execPath, [cli, 'acp'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const exit = new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
@@ -192,8 +206,15 @@ test('managed selection lists configured container profiles, persists a pin, and
     }
   `], { cwd: root, env });
   const invoke = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }));
-  assert.equal(invoke('list').environments.length, 2);
-  assert.equal(invoke('select', 'second').selected, 'second');
+  const automatic = invoke('list');
+  assert.equal(automatic.environments.length, 2);
+  assert.equal(automatic.target, null);
+  assert.equal(automatic.readiness, 'protection');
+  const pinned = invoke('select', 'second');
+  assert.equal(pinned.selected, 'second');
+  assert.equal(pinned.target, 'second');
+  assert.equal(pinned.readiness, 'protection');
+  assert.deepEqual(Object.keys(pinned).sort(), ['environments', 'readiness', 'selected', 'target']);
   assert.throws(() => invoke('select', 'absent'), /已经配置/);
   assert.equal(invoke('list').selected, 'second');
   assert.equal(invoke('select', '--auto').selected, null);

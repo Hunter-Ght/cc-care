@@ -44,14 +44,37 @@ struct CareGroup<Content:View,Trailing:View>:View {
     var body:some View {
         VStack(alignment:.leading,spacing:7) {
             if !title.isEmpty || !detail.isEmpty {
-                HStack(alignment:.firstTextBaseline,spacing:8) {
-                    if !title.isEmpty {Text(title).font(.system(size:13,weight:.semibold)).foregroundStyle(Color.careInk)}
-                    if !detail.isEmpty {Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
-                    Spacer(minLength:8)
-                    trailing().buttonStyle(.careQuietSmall)
+                ViewThatFits(in:.horizontal) {
+                    HStack(alignment:.firstTextBaseline,spacing:8) {
+                        heading.fixedSize(horizontal:true,vertical:false)
+                        Spacer(minLength:8)
+                        trailing().buttonStyle(.careQuietSmall).fixedSize(horizontal:true,vertical:false)
+                    }
+                    VStack(alignment:.leading,spacing:6) {
+                        heading
+                        trailing().buttonStyle(.careQuietSmall)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                 }.padding(.horizontal,4)
             }
             VStack(alignment:.leading,spacing:0,content:content).modifier(CareBox())
+        }
+    }
+
+    private var heading:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(alignment:.firstTextBaseline,spacing:8) {headingTitle;headingDetail}
+                .fixedSize(horizontal:true,vertical:false)
+            VStack(alignment:.leading,spacing:3) {headingTitle;headingDetail}
+        }
+    }
+
+    @ViewBuilder private var headingTitle:some View {
+        if !title.isEmpty {Text(title).font(.system(size:13,weight:.semibold)).foregroundStyle(Color.careInk)}
+    }
+
+    @ViewBuilder private var headingDetail:some View {
+        if !detail.isEmpty {
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
 }
@@ -194,15 +217,29 @@ struct CareBanner<Actions:View>:View {
     var tone:CareTone = .attention
     @ViewBuilder var actions:()->Actions
     var body:some View {
-        HStack(alignment:.center,spacing:12) {
-            Image(systemName:tone == .danger ? "exclamationmark.octagon.fill":tone == .attention ? "exclamationmark.triangle.fill":tone == .good ? "checkmark.circle.fill":"info.circle.fill").font(.title3).foregroundStyle(tone.color)
-            VStack(alignment:.leading,spacing:4) {
-                Text(title).font(.callout.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                if !detail.isEmpty {Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
+        HStack(alignment:.top,spacing:12) {
+            Image(systemName:tone == .danger ? "exclamationmark.octagon.fill":tone == .attention ? "exclamationmark.triangle.fill":tone == .good ? "checkmark.circle.fill":"info.circle.fill")
+                .font(.title3).foregroundStyle(tone.color)
+            ViewThatFits(in:.horizontal) {
+                HStack(alignment:.center,spacing:8) {
+                    message.frame(minWidth:180,idealWidth:210,alignment:.leading)
+                    Spacer(minLength:0)
+                    HStack(spacing:8,content:actions).buttonStyle(.careQuietSmall)
+                        .fixedSize(horizontal:true,vertical:false)
+                }
+                VStack(alignment:.leading,spacing:8) {
+                    message
+                    CareFlow(spacing:8) {actions()}.buttonStyle(.careQuietSmall)
+                }
             }
-            Spacer(minLength:8)
-            HStack(spacing:8,content:actions).buttonStyle(.careQuietSmall)
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading).background(tone.color.opacity(0.07),in:RoundedRectangle(cornerRadius:CareMetrics.sectionRadius))
+    }
+
+    private var message:some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(title).font(.callout.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+            if !detail.isEmpty {Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
+        }
     }
 }
 extension CareBanner where Actions==EmptyView {
@@ -264,16 +301,40 @@ struct CareItemRow<Trailing:View>:View {
     var tone:CareTone = .neutral
     @ViewBuilder var trailing:()->Trailing
     var body:some View {
-        HStack(alignment:.center,spacing:10) {
-            if !icon.isEmpty {Image(systemName:icon).font(.callout).foregroundStyle(tone == .neutral ? Color.secondary:tone.color).frame(width:22)}
-            VStack(alignment:.leading,spacing:2) {
-                Text(title).font(.callout).fixedSize(horizontal:false,vertical:true)
-                if !detail.isEmpty {Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)}
+        HStack(alignment:.top,spacing:10) {
+            if !icon.isEmpty {
+                Image(systemName:icon).font(.callout).foregroundStyle(tone == .neutral ? Color.secondary:tone.color)
+                    .frame(width:22).padding(.top,2)
             }
-            Spacer(minLength:12)
-            if !value.isEmpty {Text(value).font(.callout).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()}
-            HStack(spacing:6,content:trailing).buttonStyle(.careQuietSmall)
-        }.padding(.horizontal,CareMetrics.rowInset).padding(.vertical,7).frame(minHeight:46)
+            ViewThatFits(in:.horizontal) {
+                HStack(alignment:.center,spacing:10) {
+                    description.frame(minWidth:180,idealWidth:210,alignment:.leading)
+                    Spacer(minLength:0)
+                    HStack(spacing:6) {measure;trailing()}
+                        .buttonStyle(.careQuietSmall).fixedSize(horizontal:true,vertical:false)
+                }
+                VStack(alignment:.leading,spacing:6) {
+                    description
+                    CareFlow {measure;trailing()}.buttonStyle(.careQuietSmall)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }.padding(.horizontal,CareMetrics.rowInset).padding(.vertical,8).frame(minHeight:46)
+    }
+
+    private var description:some View {
+        VStack(alignment:.leading,spacing:2) {
+            Text(title).font(.callout).fixedSize(horizontal:false,vertical:true)
+            if !detail.isEmpty {
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var measure:some View {
+        if !value.isEmpty {
+            Text(value).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                .truncationMode(.middle).monospacedDigit().frame(maxWidth:220,alignment:.leading).help(value)
+        }
     }
 }
 extension CareItemRow where Trailing==EmptyView {

@@ -15,8 +15,8 @@ async function call(args) {
 }
 async function probe() {
   try {
-    const { protocolVersion, mode } = await call(['version']);
-    if (protocolVersion === 1 && mode === 'managed') return { available: true };
+    const { protocolVersion, mode, models } = await call(['version']);
+    if (protocolVersion === 1 && mode === 'managed') return { available: true, ...(Array.isArray(models) ? { models } : {}) };
   } catch {}
   return { available: false, reason: 'cc-care-acp-not-installed', message: '请将支持 ACP 的 CC Care 安装到“应用程序”目录。' };
 }

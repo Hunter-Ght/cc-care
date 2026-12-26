@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', 'integrations', 'cindy-cc-care');
 test('Cindy publishes the managed engine and uses the plugin setting action for new tasks', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'ghost.json'), 'utf8'));
   const calls = [], network = [], messages = [];
-  const options = { available: true };
+  const options = { available: true, models: [{ id: 'claude-opus-5-6', name: 'Claude Opus 5.6' }] };
   let channel, hostEvent;
   class Channel {
     constructor(name) {
@@ -31,7 +31,7 @@ test('Cindy publishes the managed engine and uses the plugin setting action for 
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(network[0].config.body), {
-    harnesses: [{ id: manifest.harnesses[0].id, available: true }]
+    harnesses: [{ id: manifest.harnesses[0].id, ...options }]
   });
   assert.equal(network[0].route, '/harnesses');
   hostEvent({ type: 'harnesses-refresh-requested' });

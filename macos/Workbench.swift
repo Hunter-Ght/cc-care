@@ -226,26 +226,35 @@ extension MainView {
             let s=run.map{r in WorkbenchStatus(tone:r.finished ? .good:m.setupRun != nil ? .active:.danger,pill:base.pill,title:setupRunHeadline,detail:r.finished ? "实际出口已检查，可以打开项目。":m.setupRun != nil ? "每一步完成后自动继续。专用窗口没退出或出错时会停下，不会替你关闭窗口。":"已完成的步骤会保留。处理标出的问题后，从这一步继续。")} ?? base
             let color=toneColor(s.tone)
             VStack(alignment:.leading,spacing:18) {
-                HStack(alignment:.center,spacing:16) {
+                let heading = HStack(alignment:.center,spacing:16) {
                     CareOrb(tone:s.tone,size:46)
                     VStack(alignment:.leading,spacing:4) {
                         Text(s.title).font(.system(size:22,weight:.semibold)).tracking(-0.2).foregroundStyle(s.tone == .neutral ? Color.careInk:color).fixedSize(horizontal:false,vertical:true)
                             .contentTransition(.opacity)
                         Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    };Spacer(minLength:12)
-                    HStack(spacing:8) {
-                        if run != nil {
-                            if m.setupRun != nil {Button(m.busy ? (m.cancellable ? "停止":"本步完成后停止"):"不再自动继续"){if m.busy {m.cancel()} else {m.setupRun=nil}}.buttonStyle(.careQuiet)}
-                            else {Button(run?.finished==true ? "完成":"收起"){withAnimation(CareMotion.snappy){m.dismissSetupRun()}}.buttonStyle(.careQuiet)}
-                        } else if let act=s.action {Button(s.actionTitle){perform(act)}.buttonStyle(.carePrimary).disabled(m.busy && act != .continueSetup)}
-                        if m.workbenchShowsWeb && run==nil {
-                            Button{m.openClaudeWeb()}label:{Label("Claude 网页版",systemImage:"globe")}.buttonStyle(.careQuiet)
-                                .disabled(!m.browserWebCanLaunch || m.busy).help(m.browserWebCanLaunch ? "":m.browserWebBlockReason)
-                        }
-                        if m.workbenchCanStop && !stopConfirm && run==nil {
-                            Button{withAnimation(CareMotion.snappy){stopConfirm=true}}label:{Label{Text("停止保护…")}icon:{Image(systemName:"stop.fill").foregroundStyle(.red)}}.buttonStyle(.careQuiet)
-                        }
                     }
+                }
+                let actions = CareFlow(spacing:8) {
+                    if run != nil {
+                        if m.setupRun != nil {Button(m.busy ? (m.cancellable ? "停止":"本步完成后停止"):"不再自动继续"){if m.busy {m.cancel()} else {m.setupRun=nil}}.buttonStyle(.careQuiet)}
+                        else {Button(run?.finished==true ? "完成":"收起"){withAnimation(CareMotion.snappy){m.dismissSetupRun()}}.buttonStyle(.careQuiet)}
+                    } else if let act=s.action {Button(s.actionTitle){perform(act)}.buttonStyle(.carePrimary).disabled(m.busy && act != .continueSetup)}
+                    if m.workbenchShowsWeb && run==nil {
+                        Button{m.openClaudeWeb()}label:{Label("Claude 网页版",systemImage:"globe")}.buttonStyle(.careQuiet)
+                            .disabled(!m.browserWebCanLaunch || m.busy).help(m.browserWebCanLaunch ? "":m.browserWebBlockReason)
+                    }
+                    if m.workbenchCanStop && !stopConfirm && run==nil {
+                        Button{withAnimation(CareMotion.snappy){stopConfirm=true}}label:{Label{Text("停止保护…")}icon:{Image(systemName:"stop.fill").foregroundStyle(.red)}}.buttonStyle(.careQuiet)
+                    }
+                }
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:16) {
+                        heading.frame(minWidth:280,idealWidth:320,alignment:.leading)
+                        Spacer(minLength:0)
+                        actions.fixedSize(horizontal:true,vertical:false)
+                    }
+                    VStack(alignment:.leading,spacing:12) {heading;actions}
+                        .frame(maxWidth:.infinity,alignment:.leading)
                 }
                 if stopConfirm && m.workbenchCanStop {
                     VStack(alignment:.leading,spacing:12) {
@@ -276,7 +285,7 @@ extension MainView {
                 }
                 Rectangle().fill(Color.careHairline).frame(height:1)
                 ViewThatFits(in:.horizontal) {
-                    HStack(spacing:10){workbenchRoute(now:now);Spacer(minLength:12);workbenchFacts}
+                    HStack(spacing:10){workbenchRoute(now:now);Spacer(minLength:12);workbenchFacts.fixedSize(horizontal:true,vertical:false)}
                     VStack(alignment:.leading,spacing:10){workbenchRoute(now:now);workbenchFacts}
                 }
             }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
@@ -301,7 +310,7 @@ extension MainView {
         ).environmentObject(m)
     }
     var workbenchFacts:some View {
-        HStack(spacing:8) {
+        CareFlow(spacing:8) {
             if m.isContainerBackend {
                 let tierTitle = m.strictStatus?.hostBridge.tier.title ?? "混合增强"
                 statusChip("隔离容器 · "+tierTitle){openRuntimeSettings()}
@@ -390,6 +399,21 @@ extension MainView {
                         tone:orcaReady ? .good:.active,
                         disabled:false
                     ) {m.openOrcaSetup()}
+                    if !m.currentEnvironmentArchived {
+                        workbenchClientCard(
+                            icon: "link",
+                            title: "接入 UltraMate",
+                            detail: "打开应用与复制接入参数",
+                            tone: .neutral,
+                            disabled: false
+                        ) { ultraMatePopover.toggle() }
+                        .popover(isPresented: $ultraMatePopover, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Label("接入 UltraMate", systemImage: "link").font(.headline)
+                                UltraMateSetupView().environmentObject(m)
+                            }.padding(16).frame(width: 340, alignment: .leading)
+                        }
+                    }
                     workbenchClientCard(
                         icon:"sparkles",
                         title:"接入 Cindy",
@@ -400,7 +424,7 @@ extension MainView {
                     .popover(isPresented:$cindyPopover,arrowEdge:.bottom) {
                         VStack(alignment:.leading,spacing:12) {
                             Label("接入 Cindy",systemImage:"sparkles").font(.headline)
-                            Text("安装后，在 Cindy 新建任务并选择「CC Care · Claude」。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            Text("安装后，在 Cindy 新建本机任务，从聊天框下方的「CC Care · Claude」菜单选择模型。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                             CindyPluginInstallActions().environmentObject(m)
                             Divider()
                             DisclosureGroup("定制版 Cindy 启动器") {
