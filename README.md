@@ -21,7 +21,7 @@
 
 | 客户端 | 怎么接入 | 使用体验 |
 | --- | --- | --- |
-| **Cindy** | **随 App 提供插件**。工作台 →「接入 Cindy」→「在 Cindy 中安装」。 | 在 Cindy 原生聊天中选 **CC Care · Claude**，支持新任务、文字和图片、流式回复、工具确认和取消。已有定制版任务可继续用原入口。[接入指南](docs/deployment/ACP-managed.md#在-cindy-新建任务) |
+| **Cindy** | **随 App 提供插件**。工作台 →「接入 Cindy」→「打开 Cindy 确认安装」。 | 在 Cindy 聊天框下方的 **CC Care · Claude** 中选模型，支持新任务、文字和图片、流式回复、工具确认和取消。已有定制版任务可继续用原入口。[接入指南](docs/deployment/ACP-managed.md#在-cindy-新建任务) |
 | **Orca** | 工作台 →「接入 Orca」。按向导检查配置和宿主用量轮询。 | 在 Orca 原生 Chat 或终端里使用受管 Claude。[接入指南](docs/deployment/ORCA.md) |
 | **UltraMate / 其他 ACP 客户端** | 添加自定义本机 Agent，传输方式选择 **ACP stdio**，指向 CC Care 启动入口。 | 使用客户端自己的聊天界面。重连续聊取决于客户端是否支持 `session/resume`。[命令与参数](docs/deployment/ACP-managed.md#ultramate-与其他支持-acp-的客户端) |
 | **终端** | 从工作台打开项目终端，或调用 `~/.cac/envs/<环境名>/bin/claude`。 | 使用所选环境启动 Claude Code，适合命令行与脚本。 |

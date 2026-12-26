@@ -29,6 +29,7 @@ struct MainView: View {
     @State var launchingProject:(path:String,mode:String)? = nil
     @State var vscodeFixProject:String? = nil
     @State var cindyPopover=false
+    @State var ultraMatePopover=false
     @Namespace var tabInk
     @Namespace var sidebarNS
     @State var setupStartPending=false

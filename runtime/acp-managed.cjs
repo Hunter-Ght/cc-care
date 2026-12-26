@@ -14,11 +14,21 @@ const FLAGS = ['--print', '--verbose', '--input-format', 'stream-json', '--outpu
   '--include-partial-messages', '--permission-mode', 'default', '--permission-prompt-tool', 'stdio',
   '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
 
-// Use only Claude's explicit reviewed aliases. Never accept an arbitrary
-// provider/model string or substitute another model on an error.
+// Shared by the offline picker and the ACP session. Named models are present
+// in the reviewed Claude CLI. Claude still decides account access on each turn.
 const MODELS = [
-  { value: 'default', name: 'Claude default' }, { value: 'sonnet', name: 'Claude Sonnet' },
-  { value: 'opus', name: 'Claude Opus' }, { value: 'haiku', name: 'Claude Haiku' }
+  { value: 'default', name: 'Claude Default' },
+  { value: 'opus', name: 'Claude Opus (Auto)' },
+  { value: 'sonnet', name: 'Claude Sonnet (Auto)' },
+  { value: 'haiku', name: 'Claude Haiku (Auto)' },
+  { value: 'claude-opus-5-6', name: 'Claude Opus 5.6' },
+  { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+  { value: 'claude-opus-4-8', name: 'Claude Opus 4.8' },
+  { value: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+  { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+  { value: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+  { value: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { value: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' }
 ];
 const modelOptions = currentValue => sanitizeConfigOptions([
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue, options: MODELS }
@@ -49,7 +59,26 @@ function environments() {
     return [];
   });
 }
-function inventory() { return { selected: preference(), environments: environments() }; }
+async function inventory() {
+  const selected = preference();
+  const rows = environments();
+  const running = rows.filter(row => row.active);
+  const target = selected || (running.length === 1 ? running[0].environment : null);
+  let readiness;
+  if (!rows.length) readiness = 'setup';
+  else if (!selected && running.length > 1) readiness = 'choose-environment';
+  else if (!target) readiness = 'protection';
+  else {
+    try {
+      await ready(selected || select());
+      readiness = 'ready';
+    } catch (error) {
+      const kind = error.acp?.data?._meta?.cindy?.kind;
+      readiness = kind === 'auth-required' ? 'login' : kind === 'network-error' ? 'protection' : 'unavailable';
+    }
+  }
+  return { selected, environments: rows, target, readiness };
+}
 function setPreference(value) {
   const selected = value === '--auto' ? null : cfg.name(value);
   if (selected !== null && !environments().some(r => r.environment === selected)) {
@@ -360,6 +389,12 @@ async function runTurn(session, content, state, notify, permissions, spawnTurn) 
   if (/校验 Claude 程序/.test(stderr)) throw failure('请在 CC Care 下载并校验隔离容器的 Claude 程序。');
   if (/唤醒内置虚拟机|检查容器运行时|检查容器镜像/.test(stderr)) throw failure('CC Care 容器未就绪，请在 CC Care 检查内置虚拟机和镜像。');
   if (error || code !== 0 || !confirmed || result?.subtype !== 'success' || result?.is_error) {
+    const upstream = [stderr, result?.result, ...(Array.isArray(result?.errors) ? result.errors.slice(0, 8) : [])];
+    if (!error && session.model !== 'default' && upstream.some(message =>
+      typeof message === 'string' && /model[_ ]not[_ ]found|model.{0,120}(?:not available|not supported|no access|does not exist)|(?:access to|unsupported|invalid|unknown) (?:this |the )?model/i.test(message)
+    )) {
+      throw failure('当前 Claude 账号或程序版本无法使用所选模型。请在聊天框下方选择其他 CC Care 模型。');
+    }
     throw failure(error || 'Claude 未完成本轮。请在 CC Care 检查环境、登录状态和保护后再试。');
   }
   return { stopReason: 'end_turn' };
@@ -518,16 +553,19 @@ async function serve({ environment, input = process.stdin, output = process.stdo
 
 async function run(args) {
   if (args.length === 1 && args[0] === 'version') {
-    process.stdout.write(JSON.stringify({ protocolVersion: 1, mode: 'managed' }) + '\n');
+    process.stdout.write(JSON.stringify({
+      protocolVersion: 1, mode: 'managed',
+      models: MODELS.map(({ value: id, name }) => ({ id, name }))
+    }) + '\n');
     return 0;
   }
   if (process.platform !== 'darwin') throw Error('Managed CC Care ACP requires macOS.');
   if (args.length === 1 && args[0] === 'list') {
-    process.stdout.write(JSON.stringify(inventory()) + '\n');
+    process.stdout.write(JSON.stringify(await inventory()) + '\n');
     return 0;
   }
   if (args.length === 2 && args[0] === 'select') {
-    process.stdout.write(JSON.stringify(setPreference(args[1])) + '\n');
+    process.stdout.write(JSON.stringify(await setPreference(args[1])) + '\n');
     return 0;
   }
   if (!args.length) return serve();

@@ -134,12 +134,79 @@ struct CindyPluginInstallActions:View {
     @EnvironmentObject var m:Controller
     var body:some View {
         let plugin=Controller.cindyPluginURL()
-        HStack(spacing:8) {
-            Button("在访达中显示",systemImage:"folder"){m.revealCindyPlugin()}
-                .buttonStyle(.careQuietSmall).disabled(plugin == nil)
-            Button("在 Cindy 中安装",systemImage:"arrow.up.forward.app"){m.openCindyPlugin()}
-                .buttonStyle(.carePrimarySmall).disabled(plugin == nil)
+        VStack(alignment:.leading,spacing:8) {
+            CareFlow(spacing:8) {
+                Button("打开 Cindy 确认安装",systemImage:"arrow.up.forward.app"){m.openCindyPlugin()}
+                    .buttonStyle(.carePrimarySmall).disabled(plugin == nil)
+                Button("在访达中显示插件",systemImage:"folder"){m.revealCindyPlugin()}
+                    .buttonStyle(.careQuietSmall).disabled(plugin == nil)
+            }
+            Text("Cindy 没有弹出窗口时，打开「插件 → 从文件安装」，选中 CC-Care-Claude.cindy。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
+    }
+}
+
+struct CindyIntegrationCard:View {
+    var body:some View {
+        CareGroup(title:"接入 Cindy",detail:"在 Cindy 的原生聊天中使用 CC Care 的 Claude") {
+            HStack(alignment:.top,spacing:10) {
+                Image(systemName:"sparkles").font(.callout).foregroundStyle(CareTone.active.color)
+                    .frame(width:22).padding(.top,2).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:8) {
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("CC Care · Claude").font(.callout.weight(.semibold))
+                        Text("在 Cindy 确认安装后，新建本机任务，从聊天框下方选模型。可在插件设置里检查登录和保护状态。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    CindyPluginInstallActions()
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(.horizontal,CareMetrics.rowInset).padding(.vertical,12)
+        }
+    }
+}
+
+struct UltraMateSetupView: View {
+    @EnvironmentObject private var m: Controller
+
+    private let resources = "/Applications/CC Care.app/Contents/Resources"
+    private var ultraMateURL: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "cc.skylance.ultramate")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("固定环境 · \(m.env)").font(.callout.weight(.semibold))
+            Text("在 UltraMate 的「设置 → 设备与 Agent」选择本机，点「添加自定义 Agent → 识别本地命令」。")
+            copyRow("命令路径", value: resources + "/node")
+            Text("展开「手动调整参数与环境变量」，在「启动参数」用「添加行」凑齐 4 行，按顺序逐项粘贴，然后点「一键添加」。")
+            CareFlow(spacing:8) {
+                copyRow("第 0 行 · 脚本路径", value: resources + "/core/bin/cac.cjs")
+                copyRow("第 1 行 · acp", value: "acp")
+                copyRow("第 2 行 · --env", value: "--env")
+                copyRow("第 3 行 · 环境编号", value: m.env)
+            }
+            Text("添加后，在新对话中选择刚添加的 Agent。发送前，请在 CC Care 登录这个环境的 Claude 并等 Guard 通过出口检查。")
+            if let url = ultraMateURL {
+                Button("打开 UltraMate", systemImage: "arrow.up.forward.app") {
+                    if !NSWorkspace.shared.open(url) { m.showToast("无法打开 UltraMate") }
+                }.buttonStyle(.carePrimarySmall)
+            } else {
+                Text("这台 Mac 尚未找到 UltraMate。")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func copyRow(_ label: String, value: String) -> some View {
+        Button("复制 " + label, systemImage: "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.setString(value, forType: .string) {
+                m.showToast("已复制 " + label)
+            }
+        }.buttonStyle(.careQuietSmall)
     }
 }
 
@@ -399,12 +466,13 @@ extension MainView {
                 CareDivider()
                 CareNavRow(title:"登录帮助",icon:"questionmark.circle",detail:"登录窗口没弹出、粘贴授权链接、网页检测说明"){claudeTab="登录与网页版"}
             }.careFootnote("网页版在专用 Firefox 中单独登录；不会把网页登录当作 CLI 已登录。")
-            CareGroup(title:"接入 Cindy",detail:"在 Cindy 的原生聊天中使用 CC Care 的 Claude") {
-                CareItemRow(icon:"sparkles",title:"CC Care · Claude",detail:"在 Cindy 确认安装后，新建任务并选择「CC Care · Claude」。插件设置可指定新任务使用的环境。",tone:.active) {
-                    CindyPluginInstallActions().environmentObject(m)
+            CindyIntegrationCard().environmentObject(m)
+            if m.isContainerBackend && !m.currentEnvironmentArchived {
+                orcaIntegrationCard
+                CareGroup(title: "接入 UltraMate", detail: "通过本机 ACP 使用当前环境的 Claude") {
+                    UltraMateSetupView().environmentObject(m).padding(12)
                 }
             }
-            if m.isContainerBackend && !m.currentEnvironmentArchived {orcaIntegrationCard}
             CareGroup(title:"程序与打开方式",detail:"运行位置、专用插件、Claude 程序、Firefox，以及 VSCode、终端和网页版三条路径",trailing:{Button("重新读取结果"){m.run(["desktop","dashboard",m.env])}.controlSize(.small).disabled(m.busy)}) {
                 CareNavRow(title:"运行环境与设备身份",icon:"cube.box",value:m.isContainerBackend ? "隔离容器":m.claudeBackend=="native" ? "旧模式（本机）":"尚未读取",warning:m.claudeBackend=="native" && m.configured){claudeTab="运行环境"}
                 CareDivider()

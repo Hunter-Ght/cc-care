@@ -1,12 +1,12 @@
 {
   "name": "cc-care",
-  "version": "2.0.0-preview.111",
+  "version": "2.0.0-preview.112",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "cc-care",
-      "version": "2.0.0-preview.111",
+      "version": "2.0.0-preview.112",
       "bundleDependencies": [
         "jsonc-parser",
         "yaml"
