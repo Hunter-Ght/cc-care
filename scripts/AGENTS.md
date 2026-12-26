@@ -24,3 +24,5 @@ Build failures here commonly come from restricted environments, not from the scr
 - A preloaded `NODE_OPTIONS` privacy shim breaks `npm run check` and tests: run them with a clean `env -i PATH="$PATH" HOME="$HOME"` environment and a temporary `CAC_HOME`.
 
 Do not work around build failures by skipping checks, copying stale icons/signatures/manifests, or weakening bundle verification. Every artifact in the App must come from this checkout's build.
+
+Cindy 的安装包由 `scripts/package-cindy-plugin.py` 从 `integrations/cindy-cc-care` 的发布文件生成，随 App 放在 `Contents/Resources/Integrations`。构建签名覆盖该文件，DMG 打包前再次核对归档与源码一致。

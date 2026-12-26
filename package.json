@@ -1,6 +1,6 @@
 {
   "name": "cc-care",
-  "version": "2.0.0-preview.110",
+  "version": "2.0.0-preview.111",
   "description": "Open-source macOS app & CLI for running Claude Code inside air-gapped Apple Virtualization Linux containers with pinned exit routes, fail-closed Guard, isolated device identities, and controlled host bridge.",
   "repository": {
     "type": "git",
@@ -30,6 +30,8 @@
     "AGENTS.md",
     "docs/deployment/DEPLOY_MACOS_CLASH_VERGE.md",
     "docs/deployment/ACP.md",
+    "docs/deployment/ACP-managed.md",
+    "integrations/cindy-cc-care",
     "examples/config.example.json",
     "examples/acp-ade/README.md",
     "examples/cindy-acp/README.md",

@@ -46,6 +46,8 @@ Configuration and deployment:
   cac guard start|stop --env NAME
   cac rollback DEPLOYMENT_ID
   cac run --env NAME -- [Claude arguments]
+  cac acp [--env NAME]         Run the managed ACP Agent on stdin/stdout
+  cac acp list | select NAME|--auto | version
   cac acp --agent /absolute/agent --workspace /absolute/directory [--mode transparent|restricted-v1] -- [agent arguments]
   cac acp --adapter /absolute/adapter --claude-executable /absolute/claude --workspace /absolute/directory -- [adapter arguments]
   cac relay --upstream URL --port PORT
@@ -91,8 +93,8 @@ const print = v => process.stdout.write(JSON.stringify(v, null, 2) + '\n');
 async function main(args) {
   if (!args.length || ['help', '--help', '-h'].includes(args[0])) { process.stdout.write(help); return 0; }
   if (['--version', '-v'].includes(args[0])) { process.stdout.write(require('../package.json').version + '\n'); return 0; }
-  // Keep the external ACP PoC independent of managed profile modules.
-  if (args[0] === 'acp') return require('../runtime/acp-launch.cjs').run(args.slice(1));
+  // Explicit developer options and the managed entry share one CLI without fallback.
+  if (args[0] === 'acp') return require('../runtime/acp-launch.cjs').entry(args.slice(1));
   const cfg = require('../runtime/config.cjs');
   const guard = require('../runtime/guard.cjs');
   const deploy = require('../runtime/deploy.cjs');
@@ -329,6 +331,18 @@ async function main(args) {
   }
   if (cmd === 'rollback') { print(deploy.rollback(action)); return 0; }
   if (cmd === 'run' || cmd === 'vscode-run') { const c = profile(); if (require('../runtime/tool-exits.cjs').is(c.name)) throw Error('这是给其他工具用的专用出口，不能用来打开 Claude'); return require('../runtime/launch.cjs').run(c, rest, cmd === 'vscode-run'); }
+  if (cmd === 'acp-worker' && p.length === 1 && f.env && Object.keys(f).length === 1) {
+    const c = profile();
+    if (require('../runtime/tool-exits.cjs').is(c.name)) throw Error('此环境不支持 Claude');
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, stop);
+    try {
+      return await require('../runtime/launch.cjs').run(c, rest, false, { requireContainer: true, hostBridge: false, signal: controller.signal });
+    } finally {
+      for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.off(signal, stop);
+    }
+  }
   if (cmd === 'run-active') { return require('../runtime/orca-integration.cjs').runActive(rest); }
   if (cmd === 'relay') {
     const { startRelay } = require('../runtime/relay.cjs');

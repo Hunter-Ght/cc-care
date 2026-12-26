@@ -3,6 +3,7 @@
   "files": [
     "runtime/accounts.cjs",
     "runtime/acp-launch.cjs",
+    "runtime/acp-managed.cjs",
     "runtime/acp-restricted.cjs",
     "runtime/acp-config-options.cjs",
     "runtime/active-environment.cjs",

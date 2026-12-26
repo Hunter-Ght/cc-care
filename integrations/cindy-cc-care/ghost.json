@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.148",
+  "id": "cc-care-acp",
+  "name": "CC Care",
+  "version": "0.2.0",
+  "description": "Chat with Claude in a protected CC Care environment from Cindy.",
+  "whenToUse": "Start a local Cindy task using Claude through CC Care.",
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  },
+  "entry": "main.js",
+  "launch": "resident",
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "entries": [
+      "node/acp.cjs"
+    ]
+  },
+  "harnesses": [
+    {
+      "id": "managed-claude",
+      "name": "CC Care · Claude",
+      "description": "Run Claude in a protected local CC Care container.",
+      "protocol": "acp",
+      "entry": "node/acp.cjs",
+      "standaloneProvider": true,
+      "locales": {
+        "zh-CN": {
+          "name": "CC Care · Claude",
+          "description": "在本机 CC Care 隔离容器中运行 Claude。"
+        }
+      }
+    }
+  ],
+  "settingsHtml": "settings.html"
+}

@@ -994,10 +994,12 @@ async function run(c,project,deps={}){
  const watchHostExec=Boolean(project&&!deps.loginOnly&&!homeOnly(project)&&fs.existsSync(project));
  if(watchHostExec){const safety=hostExec.isUnsafeProjectRoot(project);if(safety.unsafe)throw stageError('检查工作目录',Error(safety.reason));}
  const beforeHostExec=watchHostExec?hostExec.snapshot(project):null;
+ deps.signal?.throwIfAborted();
  const region=require('./region.cjs'),r=await(deps.regionEnsure||region.ensure)(c),releaseEnv=deps.environmentHeld?()=>{}:(deps.acquireEnvironment||require('./environment-sessions.cjs').acquire)(c,{role:'cli'});let releaseRegion,releaseKeepawake=()=>{},child,record,ideRecord,hostBridgeRecord,cleanupError;
  const ignoreInterrupt=()=>{},stop=()=>{try{child?.kill('SIGTERM');}catch{}};
  const loginWatcher=deps.watchLogin?require('./container-login.cjs').createWatcher(c,{...deps,forwardCallback:deps.forwardCallback||((rawHttp,port)=>forwardContainerCallback(s,record?.id,rawHttp,port,deps))}):null;
  try{
+  deps.signal?.throwIfAborted();
   if(!deps.environmentHeld){try{releaseKeepawake=(deps.acquireKeepawake||require('./keepawake.cjs').acquireForTask)();}catch{}}
   releaseRegion=(deps.acquireRegion||region.acquire)(c,r,{role:'strict-container'});
   locked(()=>{
@@ -1041,6 +1043,8 @@ async function run(c,project,deps={}){
    record.id=id;updateSession(c.name,record);
   },deps);
   process.on('SIGINT',ignoreInterrupt);process.on('SIGTERM',stop);process.on('SIGHUP',stop);
+  deps.signal?.throwIfAborted();
+  deps.signal?.addEventListener('abort',stop,{once:true});
   const stdio=loginWatcher?['inherit','pipe','pipe']:'inherit';
   const startCmd=dockerCommand(s.binary,s.context,['start','--attach',...(deps.interactive===false&&!deps.exec?[]:['--interactive']),record.id]);
   child=(deps.spawn||cp.spawn)(startCmd.cmd,startCmd.argv,{stdio,env:{...dockerEnv(s.binary,s.context),TERM:process.env.TERM||'xterm-256color'}});
@@ -1054,6 +1058,7 @@ async function run(c,project,deps={}){
   return code;
  }finally{
   try{loginWatcher?.close?.();}catch{}
+  deps.signal?.removeEventListener('abort',stop);
   process.off('SIGINT',ignoreInterrupt);process.off('SIGTERM',stop);process.off('SIGHUP',stop);
   try{locked(()=>{if(record){removeContainer(s,c.name,record.id||record.name,deps);updateSession(c.name,record,true);}if(ideRecord){removeContainer(s,c.name,ideRecord.name,deps);}if(hostBridgeRecord){removeContainer(s,c.name,hostBridgeRecord.name,deps);}stopEgressIfIdle(s,c.name,deps);},deps);}catch(e){cleanupError=e;}
   try{releaseKeepawake();}catch{}

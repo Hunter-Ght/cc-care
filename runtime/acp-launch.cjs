@@ -17,12 +17,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-const USAGE = 'Usage: cc-care-acp --agent /absolute/agent --workspace /absolute/directory [--mode transparent|restricted-v1] -- [agent arguments]\n' +
+const USAGE = 'Usage: cc-care-acp [--env NAME] | list | select NAME|--auto | version (managed macOS Claude)\n' +
+  'Development only: cc-care-acp --agent /absolute/agent --workspace /absolute/directory [--mode transparent|restricted-v1] -- [agent arguments]\n' +
   '       cc-care-acp --adapter /absolute/adapter --claude-executable /absolute/claude --workspace /absolute/directory -- [adapter arguments]\n' +
   'Adapter mode passes the explicit executable via CLAUDE_CODE_EXECUTABLE and requires restricted-v1.\n' +
   'Starts a trusted external ACP executable with fresh temporary HOME and no inherited credentials.\n' +
   'Default restricted-v1 mediates a text-only baseline. Explicit transparent mode delegates all ACP policy to the trusted agent.\n' +
-  'Workspace is the starting directory, not a filesystem sandbox. Managed CC Care sessions are not supported.\n';
+  'For development modes, workspace is the starting directory, not a filesystem sandbox.\n';
 
 function parse(args) {
   const values = new Map();
@@ -235,4 +236,9 @@ async function run(args) {
   }
 }
 
-module.exports = { run, parse, validatedPath, USAGE };
+function entry(args) {
+  if (['--agent', '--adapter', '--claude-executable', '--workspace', '--mode', '--help', '-h'].includes(args[0])) return run(args);
+  return require('./acp-managed.cjs').run(args);
+}
+
+module.exports = { run, entry, parse, validatedPath, USAGE };

@@ -11,7 +11,7 @@ const entry=path.join(root,'bin','cc-care-acp.cjs');
 const cli=path.join(root,'bin','cac.cjs');
 const fixture=path.join(__dirname,'fixtures','acp-mock-agent.cjs');
 const node=fs.realpathSync(process.execPath);
-const temporary=()=>fs.mkdtempSync(path.join(os.tmpdir(),'cc-care-acp-test-'));
+const temporary=()=>fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'cc-care-acp-test-')));
 const command=(workspace)=>['--agent',node,'--workspace',workspace,'--mode','transparent','--',fixture];
 
 function connect(t, workspace, throughCli=false){
@@ -76,7 +76,7 @@ test('ACP standalone entry isolates child home and strips synthetic credential e
 test('ACP invalid launch inputs fail closed with no protocol stdout', {timeout:12000},t=>{
  const w=temporary();t.after(()=>fs.rmSync(w,{recursive:true,force:true}));
  for(const args of [
-  [],
+  ['--env'],
   ['--agent','node','--workspace',w],
   ['--agent',path.join(w,'missing'),'--workspace',w],
   ['--agent',node,'--workspace','relative'],

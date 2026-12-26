@@ -122,6 +122,20 @@ test('Docker client loss stops and confirms the actual container before releasin
  const r=cfg.readJSON(path.join(cfg.envDir(c.name),'strict/state.json'));assert.equal(r.sessions.length,0);
  assert.ok(d.calls.some(x=>x[2]==='create'));assert.ok(d.calls.some(x=>x[2]==='rm'));
 })));
+test('cancelling a stdio launch stops its container and releases runtime leases',()=>fixture(async({c,project})=>mockedRegion(async()=>{
+ const d=fakeDocker(),controller=new AbortController(),events=[];
+ const spawn=(...args)=>{
+  const child=d.deps.spawn(...args);
+  child.kill=signal=>events.push(signal);
+  queueMicrotask(()=>controller.abort());
+  return child;
+ };
+ await strict.run(c,project,{...runDeps(d,events),spawn,signal:controller.signal});
+ assert.ok(events.includes('SIGTERM'));
+ assert.equal(strict.state(c.name).sessions.length,0);
+ assert.equal(d.containers.size,0);
+ assert.deepEqual(events.slice(-2),['region-','env-']);
+})));
 test('failed container cleanup retains a durable blocker after the Mac client is gone',()=>fixture(async({c,project})=>mockedRegion(async()=>{
  const d=fakeDocker({clientLost:true,failRemove:'container'});await assert.rejects(strict.run(c,project,runDeps(d)),/占用记录已保留/);
  const savedState=cfg.readJSON(path.join(cfg.envDir(c.name),'strict/state.json'));

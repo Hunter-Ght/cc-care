@@ -4,7 +4,7 @@ const app = path.resolve(process.argv[2] || 'dist/CC Care.app'), resources = pat
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }));
 assert.equal(info.CFBundleIdentifier, 'local.cac.desktop', 'Existing preferences identity must remain stable');
-assert.equal(info.CFBundleName, 'CC Care'); assert.equal(info.CFBundleDisplayName, 'CC Care'); assert.equal(info.CFBundleExecutable, 'CCCare'); assert.equal(info.CFBundleShortVersionString, '0.37.19');
+assert.equal(info.CFBundleName, 'CC Care'); assert.equal(info.CFBundleDisplayName, 'CC Care'); assert.equal(info.CFBundleExecutable, 'CCCare'); assert.equal(info.CFBundleShortVersionString, '0.37.20');
 const edition = info.CCCareEdition; assert.equal(edition, 'open', 'CCCareEdition must be open');
 const engineManifest = JSON.parse(fs.readFileSync(path.join(resources, 'core/engine/manifest.json'))), engineName = require('../runtime/engine-artifact.cjs').executableName(engineManifest);
 const editionMarker = JSON.parse(fs.readFileSync(path.join(resources, 'core/engine/edition.json'))); assert.equal(editionMarker.schema, 1); assert.equal(editionMarker.edition, edition); assert.equal(editionMarker.appMajor, 1);
@@ -12,6 +12,9 @@ assert.equal(engineName, 'mihomo');
 assert.ok(fs.statSync(path.join(app, 'Contents/MacOS', info.CFBundleExecutable)).isFile());
 const data = fs.readFileSync(path.join(resources, 'runtime-manifest.json')), manifest = JSON.parse(data);
 assert.equal(hash(data), fs.readFileSync(path.join(resources, 'runtime-id'), 'utf8'));
+const cindyPlugin = 'Integrations/CC-Care-Claude.cindy';
+assert.ok(manifest[cindyPlugin], 'Cindy plugin must be covered by the runtime manifest');
+execFileSync('python3', [path.join(__dirname, 'package-cindy-plugin.py'), '--verify', path.join(resources, cindyPlugin)]);
 for (const [relative, expected] of Object.entries(manifest)) {
   assert.ok(!path.isAbsolute(relative) && !relative.split('/').includes('..'));
   assert.ok(!/\.vsix$/i.test(relative) && !relative.split('/').includes('native-binary') && path.basename(relative) !== 'extension.vsixmanifest', 'Vendor plugin payload must be acquired separately: ' + relative);

@@ -86,6 +86,64 @@ struct OrcaIntegrationStatus {
 }
 
 extension Controller {
+    static func cindyPluginURL(in bundle:Bundle = .main)->URL? {
+        guard let url=bundle.url(forResource:"CC-Care-Claude",withExtension:"cindy",subdirectory:"Integrations"),
+              let values=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+              values.isRegularFile == true,values.isSymbolicLink != true else {return nil}
+        return url
+    }
+    func installedCindyAppURL(for plugin:URL)->URL? {
+        let workspace=NSWorkspace.shared
+        let identifiers=["com.xd.cindy","com.xd.cindycn","com.xd.cindydev"]
+        if let selected=workspace.urlForApplication(toOpen:plugin),let id=Bundle(url:selected)?.bundleIdentifier,
+           identifiers.contains(id) {return selected}
+        return identifiers.lazy.compactMap {workspace.urlForApplication(withBundleIdentifier:$0)}.first
+    }
+    func revealCindyPlugin() {
+        guard let plugin=Self.cindyPluginURL() else {showToast("安装包缺少随附的 Cindy 插件");return}
+        NSWorkspace.shared.activateFileViewerSelecting([plugin])
+    }
+    func openCindyPlugin() {
+        let installed=URL(fileURLWithPath:"/Applications/CC Care.app",isDirectory:true)
+        guard Bundle.main.bundleURL.resolvingSymlinksInPath().path == installed.resolvingSymlinksInPath().path else {
+            showToast("请先将 CC Care 拖到「应用程序」，从那里打开后再安装 Cindy 插件")
+            return
+        }
+        guard let plugin=Self.cindyPluginURL() else {showToast("安装包缺少随附的 Cindy 插件");return}
+        guard let app=installedCindyAppURL(for:plugin) else {
+            showToast("请先安装 Cindy，再从本地导入这个插件")
+            NSWorkspace.shared.activateFileViewerSelecting([plugin])
+            return
+        }
+        let config=NSWorkspace.OpenConfiguration()
+        config.activates=true
+        NSWorkspace.shared.open([plugin],withApplicationAt:app,configuration:config) { _,error in
+            Task { @MainActor in
+                if error != nil {
+                    self.showToast("未能在 Cindy 打开插件。请在 Cindy 的插件页从文件安装")
+                    NSWorkspace.shared.activateFileViewerSelecting([plugin])
+                } else {
+                    self.showToast("已将插件交给 Cindy，请在 Cindy 确认安装")
+                }
+            }
+        }
+    }
+}
+
+struct CindyPluginInstallActions:View {
+    @EnvironmentObject var m:Controller
+    var body:some View {
+        let plugin=Controller.cindyPluginURL()
+        HStack(spacing:8) {
+            Button("在访达中显示",systemImage:"folder"){m.revealCindyPlugin()}
+                .buttonStyle(.careQuietSmall).disabled(plugin == nil)
+            Button("在 Cindy 中安装",systemImage:"arrow.up.forward.app"){m.openCindyPlugin()}
+                .buttonStyle(.carePrimarySmall).disabled(plugin == nil)
+        }
+    }
+}
+
+extension Controller {
     static func shellQuotedOrcaCommand(_ path:String)->String {
         guard path.rangeOfCharacter(from:CharacterSet.whitespaces.union(CharacterSet(charactersIn:"\"'\\"))) != nil else {return path}
         let escaped=path.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"")
@@ -341,6 +399,11 @@ extension MainView {
                 CareDivider()
                 CareNavRow(title:"登录帮助",icon:"questionmark.circle",detail:"登录窗口没弹出、粘贴授权链接、网页检测说明"){claudeTab="登录与网页版"}
             }.careFootnote("网页版在专用 Firefox 中单独登录；不会把网页登录当作 CLI 已登录。")
+            CareGroup(title:"接入 Cindy",detail:"在 Cindy 的原生聊天中使用 CC Care 的 Claude") {
+                CareItemRow(icon:"sparkles",title:"CC Care · Claude",detail:"在 Cindy 确认安装后，新建任务并选择「CC Care · Claude」。插件设置可指定新任务使用的环境。",tone:.active) {
+                    CindyPluginInstallActions().environmentObject(m)
+                }
+            }
             if m.isContainerBackend && !m.currentEnvironmentArchived {orcaIntegrationCard}
             CareGroup(title:"程序与打开方式",detail:"运行位置、专用插件、Claude 程序、Firefox，以及 VSCode、终端和网页版三条路径",trailing:{Button("重新读取结果"){m.run(["desktop","dashboard",m.env])}.controlSize(.small).disabled(m.busy)}) {
                 CareNavRow(title:"运行环境与设备身份",icon:"cube.box",value:m.isContainerBackend ? "隔离容器":m.claudeBackend=="native" ? "旧模式（本机）":"尚未读取",warning:m.claudeBackend=="native" && m.configured){claudeTab="运行环境"}

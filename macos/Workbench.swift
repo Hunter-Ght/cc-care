@@ -392,24 +392,25 @@ extension MainView {
                     ) {m.openOrcaSetup()}
                     workbenchClientCard(
                         icon:"sparkles",
-                        title:"定制版 Cindy",
-                        detail:"支持 @active 自动跟随当前环境",
+                        title:"接入 Cindy",
+                        detail:"安装 CC Care 随附插件",
                         tone:.neutral,
                         disabled:false
                     ) {cindyPopover.toggle()}
                     .popover(isPresented:$cindyPopover,arrowEdge:.bottom) {
                         VStack(alignment:.leading,spacing:12) {
-                            Label("对接定制版 Cindy",systemImage:"sparkles").font(.headline)
-                            Text("定制版 Cindy 支持通过 @active 自动跟随 CC Care 当前活跃环境，也可以绑定固定环境启动器。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                            HStack(spacing:8) {
-                                Button("复制当前启动器",systemImage:"doc.on.doc"){m.copyOrcaCommand();cindyPopover=false}.buttonStyle(.careQuietSmall).disabled(m.orcaLauncher()==nil)
-                                Button("复制 @active 启动器",systemImage:"arrow.triangle.2.circlepath"){m.ensureAndCopyOrcaActiveCommand();cindyPopover=false}.buttonStyle(.carePrimarySmall)
-                            }
+                            Label("接入 Cindy",systemImage:"sparkles").font(.headline)
+                            Text("安装后，在 Cindy 新建任务并选择「CC Care · Claude」。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            CindyPluginInstallActions().environmentObject(m)
                             Divider()
-                            Button("打开定制版 Cindy 开源仓库…",systemImage:"arrow.up.right.square") {
-                                cindyPopover=false
-                                m.browse("https://github.com/Hunter-Ght/cindy")
-                            }.buttonStyle(.plain).font(.caption).foregroundStyle(Color.careAccent)
+                            DisclosureGroup("定制版 Cindy 启动器") {
+                                HStack(spacing:8) {
+                                    Button("复制当前启动器",systemImage:"doc.on.doc"){m.copyOrcaCommand();cindyPopover=false}
+                                        .buttonStyle(.careQuietSmall).disabled(m.orcaLauncher()==nil)
+                                    Button("复制 @active 启动器",systemImage:"arrow.triangle.2.circlepath"){m.ensureAndCopyOrcaActiveCommand();cindyPopover=false}
+                                        .buttonStyle(.careQuietSmall)
+                                }.padding(.vertical,6)
+                            }.font(.caption)
                         }.padding(16).frame(width:330,alignment:.leading)
                     }
                 }
@@ -625,7 +626,7 @@ extension MainView {
         let steps=[
             ("选一个出口节点","粘贴订阅链接、静态住宅代理（IP:端口:账号:密码），或从 Clash 导入。"),
             ("一键准备隔离环境","内置 Apple 虚拟机、Linux 版 Claude、专用 Firefox 与后台保护依次就绪。"),
-            ("容器内登录即用","登录一次后，终端、Orca、定制 Cindy、VSCode 与网页版即刻可用。")
+            ("容器内登录即用","登录一次后，终端、Orca、Cindy 与 VSCode 可使用同一个容器登录。")
         ]
         return VStack(alignment:.leading,spacing:14) {
             CareEyebrow("三步完成")

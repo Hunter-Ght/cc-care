@@ -1,0 +1,5 @@
+{
+  "name": "CC Care",
+  "description": "Chat with Claude in a protected CC Care environment from Cindy.",
+  "whenToUse": "Start a local Cindy task using Claude through CC Care."
+}

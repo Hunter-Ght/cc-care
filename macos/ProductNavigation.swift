@@ -77,6 +77,7 @@ struct CareDestination:Identifiable {
         .init(title:"备份、清理与恢复",detail:"清理本机资料、备份与恢复、导出或导入资料包",keywords:"删除 聊天 缓存 迁移 加密 导出 导入 资料包",page:"资料与备份",tab:""),
         .init(title:"修改记录与撤销",detail:"撤销这个环境写入的修改、处理中断，或停用 CC Care 集成",keywords:"回滚 撤销 中断 恢复 停用 卸载 rollback",page:"资料与备份",tab:"修改记录"),
         .init(title:"账号与登录",detail:"登录 Claude、重新登录，检查本地账号与 /usage 用量请求策略",keywords:"登录 重新登录 容器登录 login 账号 认证 凭据 keychain credentials Cookie usage 用量 429 非必要请求",page:"Claude 与账号",tab:"账号与登录"),
+        .init(title:"接入 Cindy",detail:"安装随 CC Care 提供的 Cindy 插件，在 Cindy 原生聊天中使用受保护的 Claude",keywords:"cindy acp 安装 插件 接入 外部客户端",page:"Claude 与账号",tab:"概览"),
         .init(title:"接入 Orca",detail:"把当前隔离容器环境的专用 Claude 启动器接入 Orca 原生 Chat 与终端，含用量轮询防呆步骤",keywords:"orca 原生 chat 终端 启动器 命令 接入 外部客户端 stream-json",page:"Claude 与账号",tab:"概览"),
         .init(title:"运行环境与设备身份",detail:"Claude 运行在隔离容器还是本机（旧模式）、升级到隔离容器、容器设备身份、隔离自检与容器数据",keywords:"运行位置 隔离容器 容器 旧模式 原生 升级 迁移 主机名 mac 用户名 设备身份 自检 清理 strict",page:"Claude 与账号",tab:"运行环境"),
         .init(title:"项目共享检查",detail:"检查项目里会被多个环境读取的记忆、设置和 MCP 配置",keywords:"项目 共享 上下文 记忆 workspace claude.md mcp",page:"Claude 与账号",tab:"账号与登录"),

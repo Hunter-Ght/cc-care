@@ -1,0 +1,13 @@
+body { margin: 0; padding: 10px 12px; font: inherit; color: inherit; }
+form { display: grid; gap: 8px; }
+label { font-weight: 600; }
+p { margin: 0; color: var(--text-secondary, inherit); }
+select, button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface, transparent);
+  border: 1px solid var(--border-default, currentColor);
+  border-radius: 6px;
+  padding: 5px 9px;
+}
+form > div { display: flex; flex-wrap: wrap; gap: 8px; }

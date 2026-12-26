@@ -1,0 +1,5 @@
+{
+  "name": "CC Care",
+  "description": "在 Cindy 的原生聊天里使用受 CC Care 保护的 Claude。",
+  "whenToUse": "新建使用 CC Care 隔离环境的本机 Claude 任务。"
+}

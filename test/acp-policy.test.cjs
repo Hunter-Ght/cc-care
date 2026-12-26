@@ -122,7 +122,7 @@ test('restricted canonicalizes in-workspace symlink before agent launch request'
  const sub=path.join(c.workspace,'sub');fs.mkdirSync(sub);const alias=path.join(c.workspace,'alias');fs.symlinkSync(sub,alias,'dir');
  c.send({id:2,method:'session/new',params:{cwd:alias,mcpServers:[]}});
  assert.ok((await c.find(m=>m.id===2)).result.sessionId);
- assert.equal(c.events().find(m=>m.method==='session/new').cwd,sub);
+ assert.equal(c.events().find(m=>m.method==='session/new').cwd,fs.realpathSync(sub));
 });
 
 // These tests deliberately hold frontend stdin open until launcher exits.

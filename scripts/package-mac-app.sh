@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 APP="$PWD/dist/CC Care.app"
 node scripts/verify-desktop-distribution.cjs "$APP"
 codesign --verify --deep --strict "$APP"
+python3 scripts/package-cindy-plugin.py --verify "$APP/Contents/Resources/Integrations/CC-Care-Claude.cindy"
 # Default: the pinned tools in .build/dmg-tools (ignored, survives /tmp cleanup).
 DEFAULT_DMG_PYTHON="$PWD/.build/dmg-tools/bin/python"
 [ -x "$DEFAULT_DMG_PYTHON" ] || DEFAULT_DMG_PYTHON=python3
