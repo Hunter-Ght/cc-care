@@ -18,7 +18,8 @@ if (process.argv.length !== 2) {
     for (const key of ['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot']) {
       if (process.env[key]) env[key] = process.env[key];
     }
-    const child = spawn(c.node, [c.gateway, '--agent', c.agent, '--workspace', c.workspace, '--', ...c.agentArgs], {
+    const route = c.agent ? ['--agent', c.agent] : ['--adapter', c.adapter, '--claude-executable', c.claudeExecutable];
+    const child = spawn(c.node, [c.gateway, '--mode', 'restricted-v1', ...route, '--workspace', c.workspace, '--', ...c.agentArgs], {
       cwd: c.workspace,
       env,
       shell: false,

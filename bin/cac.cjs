@@ -46,7 +46,8 @@ Configuration and deployment:
   cac guard start|stop --env NAME
   cac rollback DEPLOYMENT_ID
   cac run --env NAME -- [Claude arguments]
-  cac acp --agent /absolute/agent --workspace /absolute/directory -- [agent arguments]
+  cac acp --agent /absolute/agent --workspace /absolute/directory [--mode transparent|restricted-v1] -- [agent arguments]
+  cac acp --adapter /absolute/adapter --claude-executable /absolute/claude --workspace /absolute/directory -- [adapter arguments]
   cac relay --upstream URL --port PORT
   cac privacy verify --env NAME --binary /absolute/path/to/claude
   cac privacy enable --env NAME --binary /absolute/path/to/claude

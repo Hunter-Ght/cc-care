@@ -12,7 +12,7 @@ const cli=path.join(root,'bin','cac.cjs');
 const fixture=path.join(__dirname,'fixtures','acp-mock-agent.cjs');
 const node=fs.realpathSync(process.execPath);
 const temporary=()=>fs.mkdtempSync(path.join(os.tmpdir(),'cc-care-acp-test-'));
-const command=(workspace)=>['--agent',node,'--workspace',workspace,'--',fixture];
+const command=(workspace)=>['--agent',node,'--workspace',workspace,'--mode','transparent','--',fixture];
 
 function connect(t, workspace, throughCli=false){
  const child=spawn(node,throughCli?[cli,'acp',...command(workspace)]:[entry,...command(workspace)],{stdio:['pipe','pipe','pipe'],env:{PATH:process.env.PATH,HOME:workspace,CAC_HOME:workspace,ANTHROPIC_API_KEY:'synthetic-never-valid',ACP_FIXTURE_SECRET:'sentinel'}});
@@ -98,7 +98,7 @@ test('ACP cleans temporary home and terminates unresponsive backend on frontend 
  const w=temporary();t.after(()=>fs.rmSync(w,{recursive:true,force:true}));
  const daemon=path.join(w,'stubborn.cjs');
  fs.writeFileSync(daemon,"process.on('SIGTERM',()=>{});process.stdin.resume();process.stdin.on('end',()=>{});console.log(JSON.stringify({home:process.env.HOME}));setInterval(()=>{},1000);\n");
- const child=spawn(node,[entry,'--agent',node,'--workspace',w,'--',daemon],{stdio:['pipe','pipe','pipe']});
+ const child=spawn(node,[entry,'--agent',node,'--workspace',w,'--mode','transparent','--',daemon],{stdio:['pipe','pipe','pipe']});
  t.after(()=>{if(child.exitCode===null)child.kill('SIGKILL')});
  const lines=readline.createInterface({input:child.stdout});t.after(()=>lines.close());
  const data=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('fixture startup timeout')),3000);lines.once('line',line=>{clearTimeout(timer);resolve(JSON.parse(line))});});

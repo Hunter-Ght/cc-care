@@ -1,43 +1,60 @@
 # ACP 接入（实验性开发预览）
 
-本阶段验证 ACP 客户端与受信任的本地 ACP Agent 之间的传输和启动生命周期；**不是已经接通 CC Care 受管 Claude 的正式功能**，也不是模型 API 代理。不访问、复制或修改旧版 CC Care、正在运行的工作环境、账号或凭据。
+本阶段提供标准 ACP v1 的独立本地入口和官方 Claude Agent Adapter 接入路径，验证协议与合成 SDK CLI 的互通；**尚未验收 CC Care 真实受管容器启动、模型调用或账号认证**。不是模型 API 代理，不自动发现在用环境，不复制账号资料，不改现有 Guard、网络、身份和权限边界。
 
-## 无账号开发验证
+## 开发验证：不需要真实账号
 
 在独立云端/开发副本、临时项目目录中：
 
 ```sh
-node --test test/acp-entry.test.cjs
+npm run test:acp
 node bin/cc-care-acp.cjs --help
 ```
 
-测试包含合成 ACP Agent；不需要真实模型、登录或修改已安装的软件。
+仅使用合成 Agent/CLI，覆盖会话、消息、授权选择和退出清理。官方 Adapter 合成集成测试另行启用：在独立临时目录安装经过核对的 `@agentclientprotocol/claude-agent-acp@0.119.2`（例如 `npm install --ignore-scripts --omit=optional @agentclientprotocol/claude-agent-acp@0.119.2`），然后在开发副本设置 `ACP_UPSTREAM_BIN` 为该包 `dist/index.js` 的绝对路径并运行 `npm run test:acp:upstream`。未指定此路径则明确跳过，不自动下载或调用模型。测试用的是合成可执行文件而不是用户的 Claude。
 
-通用入口（仅可信可执行程序；路径必须由开发者主动选择）：
+## 启动入口
+
+开发者明确受信任的本地 ACP Agent：
 
 ```sh
-cc-care-acp --agent /absolute/path/to/trusted-acp-agent --workspace /absolute/path/to/test-project --
+cc-care-acp --agent /absolute/path/to/trusted-acp-agent --workspace /absolute/path/to/disposable-project --
 ```
 
-也可从源码使用 `node bin/cac.cjs acp ...`。使用参数数组执行，不经过 shell。标准输出专用于 ACP；调用方不得混入日志。子进程使用独立临时 HOME 和有限的环境变量。**这不是操作系统沙箱**：被选中的可执行程序仍具有自身进程的系统权限，ACP 客户端可能另行处理文件与终端回调。仅在可信、独立测试环境中运行，不能依赖此入口隔离不可信代码。
+官方 Adapter 配合一个已经授权、明确指定的 Claude CLI 启动程序（开发测试必须替换为合成 CLI）：
 
-## 正式受管能力的验收门槛
+```sh
+cc-care-acp --adapter /absolute/path/to/trusted-claude-agent-acp \
+  --claude-executable /absolute/path/to/explicit-claude-executable \
+  --workspace /absolute/path/to/disposable-project --
+```
 
-优先评估 [Claude Agent ACP](https://github.com/agentclientprotocol/claude-agent-acp) 的受支持官方 SDK 连接方式和 [ACP v1](https://agentclientprotocol.com/protocol/v1/overview)。受管模式必须单独实现、测试，并在验收前保持不可用。不得默认使用现有 `~/.cac` 或改动原生运行时保护。
+也可从源码使用 `node bin/cac.cjs acp ...`。不通过 shell 执行；独立临时 HOME、有限环境变量。Adapter 模式只向受信任的 Adapter 设置官方支持的 `CLAUDE_CODE_EXECUTABLE`，不会自动寻找登录资料或回退至其他 CLI。**没有验证任意实际传入的可执行程序的内部行为**，因此请使用可信官方组件。应用自身不读取账号，但所选程序可能有正常系统权限并进行其官方认证状态检查。测试不调用真实账号。
 
-- 使用明确授权的独立运行环境和固定会话归属，拒绝隐式回退；不传输登录令牌、不改变现有 Guard 和权限边界。
-- 在同一独立测试工作目录上验证 ACP 的初始化、会话新建、流式响应、取消、权限拒绝、后端退出和恢复。
-- 文件/终端回调必须由可信主体执行且经过原有权限检查；远端 ADE、未知调用方不能获得新的宿主机访问能力。
-- 验证主机路径与容器路径转换、应用状态和会话恢复；不同环境的会话不能互相读取。
-- 先用模拟后端和无真实账号的隔离测试验证上述边界，再用专门获准的测试身份验证正式连接。不使用任何用户生产账号。
+- `restricted-v1`（默认）：只允许本预览支持的 ACP v1 方法；固定授权目录内的文本会话、同一会话多轮、权限请求与取消、已宣告的受支持模型相关选项；不允许客户端注入 MCP、文件/终端回调、认证、权限模式、跨会话请求或任意扩展。非法输入或协议错误关闭进程，不在日志输出消息正文。非关键可选通知可能被丢弃，不宣称完整 schema 验证或全部 ACP 功能。
+- `--mode transparent`：仅供明确选择受信任 ACP Agent 的开发者使用，透传全部协议，不提供上述策略；Adapter 模式不允许降级为 transparent。
+- **这两种模式都不是操作系统文件系统或网络沙箱**。可信后端自身仍可能具备系统权限；只检查输入目录、协议请求与退出进程组，不保证阻止任意恶意可执行文件、路径 TOCTOU 或脱离进程组的守护进程。正式受管容器及工具回调继续依赖独立验证的 CC Care 权限机制。
 
-UltraMate 等 ACP 客户端应先用自定义 Agent 指向测试 CLI；Cindy 插件应保持为独立接入层。两者的真实 GUI、远程执行、模型选择和恢复仍待在专用测试环境验证，不能由协议夹具测试推断。
+## 客户端与受管能力验收门槛
 
-## 本轮实际验证（2026-12-26，Linux 云端开发副本）
+- [通用 ADE 自定义 Agent 开发配置](../../examples/acp-ade/README.md)使用合成 Agent，适用于有标准 ACP 接入入口的客户端。
+- [Cindy 独立插件开发示例](../../examples/cindy-acp/README.md)只运行明确配置的本地受限模式，不自动发现或切换账号。用户安装前仍需在专用 Cindy 测试实例中验收。
+- 真实受管模式须使用明确获准的独立运行环境和固定会话归属，保留现有租约/Guard/权限检查，不静默回退或扩张宿主机桥权限。需在独立 Mac/容器验证主机与容器 cwd、会话恢复、外部调用及权限边界；在专门获准的测试身份可用前，不以生产账号替代。
+- 目前不支持跨进程历史恢复、客户端文件目录编辑/终端回调、任意 MCP、远程 Cindy、生产账号管理及完整原生 ADE 功能。实际 UltraMate/Cindy GUI 尚未安装或运行。
 
-- `node --test test/acp-entry.test.cjs`：5 项通过，0 跳过（合成后端，非真实模型）。包括前端断开后的清理及指向根目录的符号链接拒绝。
-- `npm run check`：通过。
-- 官方 `@agentclientprotocol/claude-agent-acp@0.119.2`：独立临时目录安装，经过新入口执行 `initialize`，返回 ACP v1 与 Agent 版本，进程正常退出。没有发起 `session/new`、模型调用或登录。
-- Cindy 插件示例：开发端配置检测、拒绝不支持的启动标志、字节传输、经网关连接合成 Agent 的 `initialize` 已验证；未安装真实 Cindy。
-- 额外回归：原有容器 CLI 与桌面分发测试 7 通过、4 失败、1 跳过；未修改的 21ee8a1 基线在相同 Linux 云端也复现相同 4 项失败、1 跳过。未修改这些旧测试或弱化断言。
-- 未验证：受管容器真正启动、模型调用/认证和真实 ADE GUI、Mac 安装及跨环境恢复。
+## 验证证据
+
+初始阶段基线 `21ee8a1`：5 个入口测试全部通过；官方 Adapter `initialize` 返回 v1，未认证或发模型请求。原有容器 CLI 与桌面分发回归：7 通过、4 失败、1 跳过，未修改基线在相同 Linux 云端复现同一组失败/跳过，没有修改旧测试或弱化断言。
+
+后续阶段在同一独立 Linux 云端使用合成 Agent、合成 Claude CLI 与官方 Adapter 0.119.2 完成。最终重复验收（2026-12-26）：
+
+| 验收 | 结果 |
+|---|---|
+| `npm run test:acp` | 52/52 通过，0 失败、0 跳过；包括协议策略、配置选择、Cindy 开发示例及子进程回收 |
+| `npm run test:acp:upstream`（指定独立安装的 Adapter） | 5/5 通过，0 失败、0 跳过；官方直接连接、透传、受限、显式 Adapter 入口以及无效参数矩阵 |
+| 官方 Adapter 实际协议链路 | 在合成 CLI 中观察到 `set_model`，同一会话两轮合成请求均返回预期结果和 `end_turn` |
+| 包含文件验证 | npm dry-run 包包含三个 ACP runtime 模块、CLI、文档及开发示例，不包含 `config.local.json` |
+
+多轮独立审查与修复覆盖：非法路径/MCP 请求退出卡住、后端或前端管道断开、后端退出但子进程仍持有描述符、不完整或畸形消息、错误响应附加数据、未经宣告的模型选择及错误的回执值。每个已发现问题都增加或运行合成回归。没有真实账号、模型调用、已安装 ADE 或正在运行的生产程序参与测试。
+
+参考：[ACP v1](https://agentclientprotocol.com/protocol/v1/overview)、[官方社区 Adapter](https://github.com/agentclientprotocol/claude-agent-acp)、[会话配置选项](https://agentclientprotocol.com/protocol/v1/session-config-options)。

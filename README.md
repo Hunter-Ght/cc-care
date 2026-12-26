@@ -204,6 +204,7 @@ bash scripts/package-mac-app.sh
 | **✨ SwiftUI 交互与国际化** | 更细腻的轻量动效、引导体验优化与多语言界面支持 |
 | **🌐 网络诊断与节点协议** | 扩展代理导入格式、弱网/换网恢复用例与端到端回归测试 |
 | **🤝 定制版 Cindy 联动** | 同步前往 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy) 共建 Cindy 侧受管环境体验 |
+| **ACP 开发预览** | [标准 ACP 入口与独立模拟验收](docs/deployment/ACP.md)，未验收真实受管容器、账号和 ADE GUI |
 
 欢迎先阅读 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md)；如发现可能造成 IP 或凭据泄露的安全漏洞，请通过 [安全策略（SECURITY.md）](SECURITY.md) 私下反馈。
 

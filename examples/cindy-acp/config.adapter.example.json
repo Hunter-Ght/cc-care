@@ -1,0 +1,8 @@
+{
+  "node": "/absolute/path/to/node",
+  "gateway": "/absolute/path/to/cc-care/bin/cc-care-acp.cjs",
+  "adapter": "/absolute/path/to/trusted/test-adapter",
+  "claudeExecutable": "/absolute/path/to/synthetic-claude",
+  "workspace": "/absolute/path/to/disposable-workspace",
+  "agentArgs": []
+}
