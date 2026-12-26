@@ -450,7 +450,7 @@ extension MainView {
                     .background((tone == .neutral ? Color.black:tone.color).opacity(tone == .neutral ? 0.045:0.10),in:RoundedRectangle(cornerRadius:8,style:.continuous))
                 VStack(alignment:.leading,spacing:2) {
                     Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.careInk).lineLimit(1).truncationMode(.tail)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2,reservesSpace:true).truncationMode(.tail)
                 }
                 Spacer(minLength:4)
                 Image(systemName:"chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
@@ -459,7 +459,7 @@ extension MainView {
                 .careSurface(radius:CareMetrics.sectionRadius)
                 .careHoverRow(radius:CareMetrics.sectionRadius)
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.55:1)
+        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.55:1).help(title+" · "+detail)
     }
     var workbenchProjects:some View {
         let ordered=m.workbenchProjectRecords
