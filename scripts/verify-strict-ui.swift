@@ -10,6 +10,7 @@ private final class StrictMemoryDefaults:UserDefaults,@unchecked Sendable {
     override func string(forKey key:String)->String? {values[key] as? String}
     override func bool(forKey key:String)->Bool {values[key] as? Bool ?? false}
     override func array(forKey key:String)->[Any]? {values[key] as? [Any]}
+    override func stringArray(forKey key:String)->[String]? {values[key] as? [String]}
     override func data(forKey key:String)->Data? {values[key] as? Data}
     override func set(_ value:Any?,forKey key:String) {values[key]=value}
     override func set(_ value:Bool,forKey key:String) {values[key]=value}
@@ -24,6 +25,21 @@ private final class StrictMemoryDefaults:UserDefaults,@unchecked Sendable {
         m.configured=true
         precondition(Controller.commandTimeout(["desktop","vz-prepare"]) == nil)
         precondition(Controller.commandTimeout(["desktop","strict-prepare"]) == 3630)
+
+        let shortcuts = WorkbenchShortcut.allCases
+        precondition(WorkbenchShortcut.available(container: false) == [.terminal, .web])
+        precondition(WorkbenchShortcut.available(container: true) == shortcuts)
+        precondition(shortcuts.allSatisfy { m.isWorkbenchShortcutVisible($0) })
+        for shortcut in shortcuts { m.setWorkbenchShortcutVisible(shortcut, visible: false) }
+        precondition(shortcuts.allSatisfy { !m.isWorkbenchShortcutVisible($0) })
+        let reopened = Controller(defaults: defaults, commandSink: { calls.append($0) })
+        precondition(shortcuts.allSatisfy { !reopened.isWorkbenchShortcutVisible($0) })
+        reopened.setWorkbenchShortcutVisible(.cindy, visible: true)
+        precondition(reopened.isWorkbenchShortcutVisible(.cindy) && !reopened.isWorkbenchShortcutVisible(.orca))
+        reopened.restoreWorkbenchShortcuts()
+        precondition(shortcuts.allSatisfy { reopened.isWorkbenchShortcutVisible($0) })
+        let restored = Controller(defaults: defaults, commandSink: { calls.append($0) })
+        precondition(shortcuts.allSatisfy { restored.isWorkbenchShortcutVisible($0) } && calls.isEmpty)
 
         // The isolated container is the environment's backend, not a global switch: status reads only run
         // for container environments, and a native environment offers the upgrade instead.
