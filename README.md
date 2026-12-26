@@ -1,115 +1,166 @@
-# CC Care
+<div align="center">
 
-**把 Claude Code 关进原生 Apple 断网 Linux 容器里：一环境、一账号、一固定出口、一独立设备身份——既防直连和环境串号，又不牺牲本机开发手感。**
+<img src="docs/images/hero-banner.png" alt="CC Care — 把 Claude Code 关进原生 Apple 断网容器" width="100%" />
 
-[![Platform](https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-black?logo=apple)](#系统要求)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js)](#方式二从源码构建)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+<br/>
 
-CC Care 是一款面向 macOS（Apple Silicon）的开源桌面应用与 CLI 工具（同时在同一仓库包含实验性 Windows 预览壳）。它使用 macOS 原生 `Virtualization.framework` 运行无网卡隔离 Linux 容器，搭配 **Fail-Closed 后台守卫（Guard）** 与**受控宿主机执行桥**，让你在同一台 Mac 上安全、顺畅地使用终端、VSCode、Orca、定制版 Cindy 与专用 Firefox。
+[![Latest Release](https://img.shields.io/github/v/release/Hunter-Ght/cc-care?label=%E6%9C%80%E6%96%B0%E5%8F%91%E8%A1%8C&color=0F6E66&style=flat-square)](https://github.com/Hunter-Ght/cc-care/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Hunter-Ght/cc-care/total?label=%E4%B8%8B%E8%BD%BD%E9%87%8F&color=2463B5&style=flat-square)](https://github.com/Hunter-Ght/cc-care/releases)
+[![Platform](https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-16181D?logo=apple&style=flat-square)](#系统要求)
+[![CI](https://img.shields.io/github/actions/workflow/status/Hunter-Ght/cc-care/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/Hunter-Ght/cc-care/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-0F6E66?style=flat-square)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-10B981?style=flat-square)](CONTRIBUTING.md)
+
+<p>
+  <a href="https://github.com/Hunter-Ght/cc-care/releases/latest"><b>⬇️ 下载最新 macOS 安装包</b></a>
+  &nbsp;·&nbsp;
+  <a href="#界面一览">界面一览</a>
+  &nbsp;·&nbsp;
+  <a href="#核心特性">核心特性</a>
+  &nbsp;·&nbsp;
+  <a href="#核心隔离架构">隔离架构</a>
+  &nbsp;·&nbsp;
+  <a href="#多环境隔离与全客户端生态">客户端生态</a>
+  &nbsp;·&nbsp;
+  <a href="#快速开始">快速上手</a>
+  &nbsp;·&nbsp;
+  <a href="#欢迎一起共建">参与共建</a>
+</p>
+
+</div>
 
 ---
 
-## 为什么做 CC Care？
-
-使用 Claude Code 时，单纯依赖全局代理或手动 Docker 往往会遇到两难：**要么配置粗糙容易直连/串号/触发风控，要么隔离太死导致本机 `git`、`brew` 和 IDE 难用。**
-
-| 能力维度 | 普通全局代理 / Clash TUN | 手动拼装 Docker | CC Care |
-|---|---|---|---|
-| **防直连与出口锁定** | 规则漏网、休眠或切网时易静默直连 | 容器易继承宿主路由或直连 | **无网卡 Apple VM + Fail-Closed Guard**，出口国家/链条/静态 IP 任一异常即硬阻断，绝不回退 `DIRECT` |
-| **一账号一独立身份** | 多号共用同一 Mac 钥匙串与硬件指纹 | 需手动维护 hostname/MAC/卷 | **一环境一独立 Linux 身份**（主机名 / MAC / `machine-id` / `.credentials.json`），支持一键轮换与彻底清理 |
-| **不影响日常上网** | 改系统代理/TUN 容易连带影响日常软件 | 需手工分流 | **不动系统全局代理**，日常浏览器、办公软件与 Clash Party / Verge 照常使用 |
-| **本机开发体验** | 原生体验但无隔离 | 缺本机 `brew` / 工具链，IDE 难联调 | **受控宿主机执行桥**，容器内可安全调用本机工作区文件、Homebrew、`git`/worktree 与构建测试 |
-| **多客户端生态** | 各自为战，易被后台额度轮询误伤 | 几乎只能用终端 | 一站式支持 **终端 / 专用 VSCode / Orca（一键接入）/ 定制 Cindy / 专用 Firefox** |
+**CC Care** 是一款面向 macOS（Apple Silicon）的开源原生桌面应用与 CLI 工具（同仓附带实验性 Windows 预览壳）。  
+它直接基于 macOS 原生 `Virtualization.framework` 运行**无网卡隔离 Linux 容器**，搭配 **Fail-Closed 后台守卫（Guard）** 与**受控宿主机执行桥**，让你在同一台 Mac 上安全、丝滑地使用 **终端 CLI、VSCode、Orca、定制版 Cindy 与专用 Firefox**。
 
 ---
 
-## 核心架构
+## 界面一览
 
-```mermaid
-flowchart LR
-    subgraph Host["macOS 宿主机（不动日常网络与系统应用）"]
-        Entry["入口：终端 / 专用 VSCode / Orca / 定制 Cindy"]
-        FF["专用 Firefox（独立资料 · 固定 Guard 代理）"]
-        Guard["Fail-Closed Guard（出口国家双校验 · 链路监控 · 静态 IP 锁）"]
-        Bridge["受控宿主机执行桥（白名单调用 · 自动保护 .git/hooks 与凭据）"]
-        Core["内置专用代理核心 Mihomo（固定最终出口 / 两跳专线 / 静态 ISP）"]
-    end
+<div align="center">
+  <img src="docs/images/app-showcase.png" alt="CC Care 原生 macOS SwiftUI 工作台界面预览" width="100%" />
+  <br/>
+  <sub>原生 SwiftUI 浅色工作台：实时多跳链路拓扑、一键启动各客户端、隔离容器指纹与宿主机桥状态一目了然（图中为脱敏示意界面）</sub>
+</div>
 
-    subgraph VM["内置 Apple Virtualization VM（正常启动无网卡 · 零 GPL 虚拟机依赖）"]
-        Container["隔离 Linux 容器（独立 hostname / MAC / machine-id / 凭据）"]
-        Claude["外部 SHA-256 校验的只读 Linux Claude 二进制"]
-        Sidecar["受限 vsock 转发边车（仅允许回环 Guard / Bridge 端口）"]
-    end
+---
 
-    Entry -->|"绑定环境启动器"| Container
-    Claude --- Container
-    Container -->|"仅经由容器内网 + vsock"| Sidecar
-    Sidecar -->|"HTTPS CONNECT"| Guard
-    Sidecar -->|"MCP 受控文件/命令"| Bridge
-    FF -->|"仅经由 Guard"| Guard
-    Guard -->|"物理网卡 en* / ppp*（绝不误走 utun*）"| Core
-    Core -->|"单一固定最终出口节点"| Net["外部网络"]
-```
+## 为什么选择 CC Care？
+
+用 Claude Code 时，单纯开全局代理或手搓 Docker 常常陷入两难：**要么配置粗糙容易直连/串号/触发风控，要么隔离太死导致本机 `brew`、`git` 和 IDE 根本没法顺手开发。**
+
+| 能力维度 | 普通全局代理 / Clash TUN | 手动拼装 Docker | **CC Care** |
+|---|:---:|:---:|:---|
+| **防直连与出口锁定** | ⚠️ 休眠/切网/规则漏网易直连 | ⚠️ 易继承宿主机默认路由 | ✅ **无网卡 Apple VM + Fail-Closed Guard**，出口异常即硬阻断，**零 `DIRECT` 回退** |
+| **一账号一独立身份** | ❌ 多号共用 Mac 钥匙串与指纹 | ⚠️ 需手工维护 MAC/主机名/卷 | ✅ **一环境一独立 Linux 身份**（主机名 / MAC / `machine-id` / `.credentials.json`），支持一键换机清痕 |
+| **不动整台电脑网络** | ❌ 改系统代理/TUN 影响日常软件 | ⚠️ 需手工拆规则 | ✅ **不改系统全局代理**，日常浏览器、办公软件和 Clash Party / Verge 照常共存 |
+| **本机开发手感** | ✅ 原生手感但无隔离 | ❌ 缺本机 `brew`/工具链，IDE 难连 | ✅ **受控宿主机执行桥**，容器内安全用本机项目、Homebrew、`git`/worktree，同时锁死 `.git/hooks` 与凭据 |
+| **多客户端与防误伤** | ❌ 易被宿主后台额度轮询连带触发 | ❌ 基本只能跑命令行 | ✅ 一站式接入 **终端 / VSCode / Orca（一键体检关轮询）/ 定制 Cindy / 专用 Firefox** |
 
 ---
 
 ## 核心特性
 
-### 1. 内置 Apple Virtualization 断网容器（零外部虚拟机依赖）
-- 直接基于 macOS 原生 `Virtualization.framework`（[macos/VZHelper.swift](macos/VZHelper.swift)），**无需安装 Docker Desktop 或 OrbStack**（同时也支持已有 OrbStack 环境无损迁移）。
-- 正常运行模式下虚拟机**不挂载任何网卡（`networkDevices = []`）**，所有受管请求仅通过白名单 `vsock` 隧道交由宿主机 Guard 逐条放行。
-- Linux 版 Claude Code 二进制存放在镜像之外，每次启动严格校验 SHA-256 后以只读方式挂载进工作容器，缺失或篡改即拒绝启动。
-
-### 2. Fail-Closed 固定出口与灵活线路
-- **零自动切换最终出口、零 `DIRECT` 回退**：出口国家需经双服务商交叉一致核验；支持按节点开启**静态出口 IP 漂移锁定**（仅本地保存 HMAC 摘要，IP 漂移即硬阻断等待人工确认）。
-- **多种代理接入方式**：支持订阅链接、主流分享链接、Clash Verge / Clash Party 节点导入，以及 **静态 ISP / 住宅代理快捷添加（直接粘贴 `IP:端口:账号:密码`）**。
-- **显式两跳专线**：支持「机场中转池（第一跳可故障转移）→ 固定自建/静态落地节点（最终出口严格锁定）」，出口网卡严格限定为物理/拨号接口（`en*` / `ppp*`），防止静默穿透宿主 TUN。
-
-### 3. 一环境一独立设备身份 & 遥测防护
-- 严格遵守 **1 环境 = 1 账号 = 1 固定出口 = 1 独立 Linux 设备身份**。
-- 每个环境自动生成自然的 Linux 主机名、本地管理 MAC 地址、随机 `machine-id` 和独立凭据目录；更换账号时支持**一键轮换设备身份**并可选连带清理 `.claude.json` 与登录态。
-- 默认关闭非必要遥测与错误上报，并可按环境单独开关 `/usage` 用量查询；接入 Orca 时自动体检并防呆关闭宿主后台 `/api/oauth/usage` 轮询。
-
-### 4. 安全与效率兼得的受控宿主机桥
-- 在严格校验的本地客户端（终端、专用 VSCode、Orca 原生 Chat、定制 Cindy）下，容器内的 Claude 可通过受控 MCP 桥安全操作工作区文件并执行本机开发命令（自动补齐 Homebrew 与常见工具链 `PATH`，兼容 `git` 与 linked worktree）。
-- 自动拦截系统目录及 `.ssh` / `.aws` / `.kube` / Keychain 等敏感凭据目录；自动只读保护项目内 `.git/hooks`、`.git/config`、`.envrc`、`.vscode/*`、`.claude/settings*`、`.mcp.json` 等宿主机自动执行文件。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🖥️ 内置 Apple Virtualization 断网容器</h3>
+      <ul>
+        <li>直接调用 macOS 原生 <code>Virtualization.framework</code>（零 GPL 虚拟机依赖），<b>免装 Docker Desktop / OrbStack</b>（亦支持既有 OrbStack 无损迁移）。</li>
+        <li>正常运行时虚拟机<b>零虚拟网卡（<code>networkDevices = []</code>）</b>，从底层断绝绕过代理直连的可能。</li>
+        <li>Linux 版 Claude 二进制存于镜像之外，每次启动严格校验 SHA-256 后以只读方式挂载，缺失或篡改即拒绝启动。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛡️ Fail-Closed 固定出口与灵活线路</h3>
+      <ul>
+        <li><b>绝不自动切换最终出口，绝不回退 <code>DIRECT</code></b>；出口国家需双服务商交叉一致核验，支持节点级<b>静态出口 IP 漂移锁定</b>（仅存 HMAC 摘要）。</li>
+        <li>支持订阅链接、主流分享链接、Clash Verge / Party 导入，以及<b>直接粘贴 <code>IP:端口:账号:密码</code> 快捷添加静态 ISP 住宅代理</b>。</li>
+        <li>支持<b>显式两跳专线</b>：第一跳中转池可自动容灾测速，最终落地出口永远锁定单一节点；出口网卡限定 <code>en*</code>/<code>ppp*</code>，绝不误穿 <code>utun*</code>。</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🪪 一环境一身份 &amp; 遥测防护</h3>
+      <ul>
+        <li>严格执行 <b>1 环境 = 1 账号 = 1 固定出口 = 1 独立 Linux 身份</b>，每个环境独立生成自然的 hostname、本地管理 MAC、<code>machine-id</code> 与 <code>0600 .credentials.json</code>。</li>
+        <li>换号时支持<b>一键轮换容器设备身份</b>并可选连带清理 <code>.claude.json</code> 与登录态，彻底切断旧环境残留。</li>
+        <li>默认关闭非必要遥测与错误上报，支持按环境单独开关 <code>/usage</code>；接入 Orca 时自动体检并防呆关闭宿主后台 <code>/api/oauth/usage</code> 轮询。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔧 受控宿主机桥：安全与效率兼得</h3>
+      <ul>
+        <li>仅对白名单校验通过的本地会话（终端、专用 VSCode、Orca 原生 Chat、定制 Cindy）提供 <code>local_workspace</code>，自动否决远端或未知调用方。</li>
+        <li>自动补齐 Homebrew 与常见 macOS 工具链 <code>PATH</code>，自动注入精确 <code>safe.directory</code> 兼容 <code>git</code> 与 linked worktree。</li>
+        <li>自动只读锁定 <code>.git/hooks</code>、<code>.git/config</code>、<code>.envrc</code>、<code>.vscode/*</code>、<code>.claude/settings*</code>，硬拦截 <code>.ssh</code> / <code>.aws</code> / <code>Keychain</code> 等凭据路径。</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 全客户端生态接入
+## 核心隔离架构
 
-| 客户端 | 接入方式 | 说明 |
+<div align="center">
+  <img src="docs/images/architecture.png" alt="CC Care 四层安全隔离与流量架构图" width="100%" />
+</div>
+
+<details>
+<summary><b>展开查看关键安全工程细节（vsock / VirtioFS / 防泄漏红线）</b></summary>
+<br/>
+
+- **无网卡虚拟机 + 受限 `vsock`**：正常运行时 VM `networkDevices = []`，仅白名单回环端口经由 Virtio `vsock` 转发给隔离 `socat` 边车；工作容器内从不注入 `host.docker.internal`。
+- **零 `SIGBUS` VirtioFS 槽位管理**：已校验的 Linux Claude 缓存于 VM 本地盘；动态项目目录通过独立 `slot-0..15` VirtioFS 槽位按锁挂载，绝不原地覆盖活跃 share，避免运行中容器出现 `SIGBUS` / `ESTALE`。
+- **OAuth 登录回调单次桥接**：容器内触发登录时自动交由本环境专用 Firefox 打开授权页，若使用 `localhost` 回调，则通过 `docker exec -i socat` 建立一次性状态校验桥接（零 `-p` 宿主机端口暴露）。
+- **完整设计文档**：详见 [内置 Apple 虚拟机方案](docs/内置Apple虚拟机方案.md)、[容器后端设计](docs/容器后端设计.md)、[容器宿主机执行桥方案](docs/容器宿主机执行桥方案.md) 与 [AGENTS.md](AGENTS.md)。
+
+</details>
+
+---
+
+## 多环境隔离与全客户端生态
+
+<div align="center">
+  <img src="docs/images/ecosystem-isolation.png" alt="CC Care 多环境硬隔离与 5 大客户端接入生态" width="100%" />
+</div>
+
+| 客户端 | 版本要求 | 接入方式与特性 |
 |---|---|---|
-| **终端 CLI** | App 工作台一键打开，或直接运行 `~/.cac/envs/<env>/bin/claude` | 绑定单一环境；也提供 `~/.cac/bin/claude-active` 自动跟随当前唯一活动环境（0 个或多个活动 Guard 时均 fail-closed 拒绝） |
-| **VSCode** | App 工作台一键打开 | 独立 `--user-data-dir` 与 `--extensions-dir`、加固 Electron 网络参数、白名单鉴权 IDE 桥接；**不修改你日常使用的 VSCode** |
-| **Orca** | CC Care 内置「实时只读体检 + 一键离线接入」 | 自动安全退出 Orca → 备份配置库 → 关闭宿主额度轮询、绑定 CC Care 启动器、收紧权限 → 重开 Orca；兼容原生 Chat（含内联可视化插件与快速 `--version` 探测）和终端。详见 [Orca 接入指南](docs/deployment/ORCA.md) |
-| **Cindy** | 对接公开定制分支 **[Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy)** | CC Care 的 Cindy 接入基于作者公开维护的 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy) 定制分支（在 `makecindy/cindy` 基础上适配受管环境选择与 fail-closed 启动器）；如需一起定制或改进 Cindy 侧集成，欢迎直接前往该公开仓库提交 PR |
-| **专用 Firefox** | App 内一键打开 Claude 网页版，或由容器登录流程自动唤起 | 仅使用 CC Care 托管的独立 Firefox 资料，固定走 Guard 代理并关闭 WebRTC / HTTP3 / 代理直连回退，支持容器 OAuth 回调单次安全桥接 |
-
----
-
-## 系统要求
-
-- **日常使用（macOS）**：Apple Silicon Mac（M1 及以上），macOS 15 或更新版本。
-- **按需安装的本地工具**：如使用对应入口，安装常规版 VSCode、Firefox、Orca 或定制版 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy) 即可。
-- **网络节点**：任意可用代理节点（订阅链接、节点分享链接、Clash 配置，或 `IP:端口:账号:密码` 静态代理）。
-- **Windows（实验性预览）**：`windows-app/` 与 `windows-native/` 保留在同一主线仓库中，共用 `runtime/` 并通过 `runtime/platform/support.cjs` 严格按平台能力 fail-closed 门禁，欢迎 Windows 开发者一起完善。
+| **终端 CLI** | 内置即用 | 工作台一键打开，或直接调用 `~/.cac/envs/<env>/bin/claude`；另提供 `~/.cac/bin/claude-active` 自动跟随当前唯一活动环境（0 个或多个活动 Guard 均 fail-closed 拒绝） |
+| **VSCode** | 常规官方版即可 | 工作台一键启动专用窗口，使用独立 `--user-data-dir` / `--extensions-dir`、加固 Electron 网络参数与白名单鉴权 IDE 桥，**完全不修改你日常使用的 VSCode** |
+| **Orca** | 常规官方版即可 | 内置**实时只读体检 + 一键离线接入**：自动退出 Orca → 备份配置库 → 关宿主额度轮询、收紧权限、绑定 CC Care 启动器 → 重开 Orca；原生 Chat 与终端全兼容（详见 [Orca 接入指南](docs/deployment/ORCA.md)） |
+| **Cindy** | **[Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy)** 公开定制分支 | 对接作者公开维护的定制版 Cindy 分支（基于 `makecindy/cindy` 适配 CC Care 受管环境选择与 fail-closed 启动器）；欢迎直接前往该公开仓库一起改进 Cindy 侧联动 |
+| **Firefox** | 常规官方版即可 | 一键打开 Claude 网页版或由容器登录自动唤起；仅使用 CC Care 托管的独立资料，固定经由 Guard 代理，禁用 WebRTC / HTTP3 / 直连回退，不触碰日常浏览器 |
 
 ---
 
 ## 快速开始
 
-### 方式一：下载预编译安装包（推荐）
+### 系统要求
 
-前往 [GitHub Releases](https://github.com/Hunter-Ght/cc-care/releases) 下载最新的 `CC-Care-<版本>-macOS-arm64.dmg`：
+- **macOS**：Apple Silicon Mac（M1 及以上），macOS 15 或更新版本。
+- **网络节点**：任意可用代理（订阅链接、节点分享链接、Clash 配置，或 `IP:端口:账号:密码` 静态 ISP 代理）。
+- **本地工具**：按需安装常规版 VSCode / Firefox / Orca，或定制版 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy)。
+- **Windows（实验性预览）**：`windows-app/`（Tauri 2）与 `windows-native/` 保留在同一主线仓库中，共用 `runtime/` 并按平台能力严格 fail-closed 门禁，欢迎 Windows 开发者一起完善。
 
-1. 将 `CC Care.app` 拖入「应用程序」文件夹（开源版使用本地 ad-hoc 签名、未经过 Apple 公证，首次打开请在访达中右键 →「打开」）。
-2. 按首次设置向导走完三步：**导入/选择节点 → 准备内置 Apple 虚拟机与 Linux Claude → 检查连接**。
-3. 在工作台选择项目，直接点击 **终端** / **VSCode** / **Claude 网页版**，或在「Claude 与账号」页一键接入 **Orca**。
+### 方式一：下载安装包（推荐）
+
+前往 **[GitHub Releases](https://github.com/Hunter-Ght/cc-care/releases/latest)** 下载最新的 `CC-Care-<版本>-macOS-arm64.dmg`（附 `.sha256` 校验文件）：
+
+1. **安装应用**：打开 DMG，将 **CC Care.app** 拖入「应用程序」文件夹。  
+   > 开源版采用本地 ad-hoc 签名、未经 Apple 公证，首次打开请在访达中**右键 →「打开」**。
+2. **走完 3 步首次向导**：`导入/选择固定出口节点` → `一键准备内置 Apple 虚拟机与 Linux Claude` → `检查连接`。
+3. **开始使用**：在工作台选定项目，直接点击 **容器终端 / 专用 VSCode / Claude 网页版**，或在「Claude 与账号」页点击 **一键接入 Orca**。
 
 ### 方式二：从源码构建
+
+<details>
+<summary><b>展开查看源码构建、完整性校验与 DMG 打包命令</b></summary>
+<br/>
 
 需要 **Node.js 22+**、**Xcode Command Line Tools**、**Python 3**，以及 **Go 1.26.8**（首次构建 `cccare-convert` 助手时需要，可用 `CAC_GO` 指定路径）：
 
@@ -117,12 +168,12 @@ flowchart LR
 git clone https://github.com/Hunter-Ght/cc-care.git
 cd cc-care
 
-# 1. 安装开发依赖并运行语法与单元测试
+# 1. 安装开发依赖并运行语法检查与单元测试
 npm ci --ignore-scripts
 npm run check
 npm test
 
-# 2. 构建 macOS App（首次构建会自动拉取并按 SHA-256 校验官方 Node 22 与 Mihomo）
+# 2. 构建 macOS App（首次会自动拉取并按 SHA-256 校验官方 Node 22 与 Mihomo）
 bash scripts/build-mac-app.sh
 
 # 3. 校验生成的 App 包完整性与签名
@@ -132,39 +183,43 @@ node scripts/verify-mac-bundle.cjs "dist/CC Care.app"
 bash scripts/package-mac-app.sh
 ```
 
-> 提示：如果在运行中的 CC Care 受管终端里跑测试或构建，请先用干净环境（清空 `CAC_*`、`NODE_OPTIONS`、`BUN_OPTIONS` 并使用临时 `CAC_HOME`），详见 [AGENTS.md](AGENTS.md) 与 [scripts/AGENTS.md](scripts/AGENTS.md)。
+> 提示：如果在运行中的 CC Care 受管终端里跑测试或构建，请先清理继承环境（`env -i PATH="$PATH" HOME="$HOME"` 且使用临时 `CAC_HOME`），详见 [AGENTS.md](AGENTS.md) 与 [scripts/AGENTS.md](scripts/AGENTS.md)。
+
+</details>
 
 ---
 
 ## 欢迎一起共建
 
-CC Care 现已彻底开源，非常欢迎社区开发者一起迭代！无论你是手动开发，还是使用 Claude Code / Codex 等 AI 编程工具协作，仓库都已经为你准备好了完善的护栏：
+> [!TIP]
+> **对人类开发者与 AI 编程助手（Claude Code / Codex 等）同样友好！**  
+> 仓库自带精炼的 **[AGENTS.md](AGENTS.md)**（架构地图 + 不可妥协的安全红线）与 **1000+ 项自动化回归测试 + macOS Swift / Windows CI**，提 PR 前机器自动守门，帮你又快又稳地贡献代码。
 
-- **[AGENTS.md](AGENTS.md)**：精炼的核心架构地图与不可妥协的安全隔离红线（提 PR 前强烈建议先读一遍）；
-- **1000+ 项自动化回归测试 + GitHub Actions CI**：覆盖 Guard 状态机、容器隔离、宿主机执行桥、Orca 接入、Swift 类型检查与 UI 状态机测试，让你放心地改代码。
+目前特别欢迎的 PR 方向：
 
-**当前特别欢迎的贡献方向：**
-- **Windows 桌面端适配与实机验证**：完善 `windows-app/`（Tauri 2）与 `windows-native/` 的实机体验与保护能力；
-- **更多 AI 客户端无缝接入**：如 Cursor、OpenCode、Zed 或其他 IDE / Agent 工具的受管启动器与体检适配；
-- **SwiftUI 界面与动效打磨**：更直观的引导流程、轻量动效与多语言支持；
-- **网络诊断与节点协议**：更多代理导入格式、网络异常恢复场景与端到端测试用例；
-- **定制版 Cindy 联动改进**：欢迎同步在 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy) 参与改进。
+| 方向 | 具体内容 |
+|---|---|
+| **🪟 Windows 桌面端完善** | 推进 `windows-app/`（Tauri 2）与 `windows-native/` 的实机体验与保护验收 |
+| **🔌 更多 AI 客户端接入** | 为 Cursor、OpenCode、Zed 等工具补充受管启动器、只读体检与一键接入 |
+| **✨ SwiftUI 交互与国际化** | 更细腻的轻量动效、引导体验优化与多语言界面支持 |
+| **🌐 网络诊断与节点协议** | 扩展代理导入格式、弱网/换网恢复用例与端到端回归测试 |
+| **🤝 定制版 Cindy 联动** | 同步前往 [Hunter-Ght/cindy](https://github.com/Hunter-Ght/cindy) 共建 Cindy 侧受管环境体验 |
 
-请阅读 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md) 开始你的第一个 PR；如发现可能造成 IP / 凭据泄露的安全漏洞，请先参阅 [安全策略（SECURITY.md）](SECURITY.md) 私下反馈。
-
----
-
-## 安全边界说明（实话实说）
-
-CC Care 追求的是**可验证的工程边界**，而不是夸大宣传：
-
-- **它保护什么**：在隔离容器后端下，受管 Claude 进程运行在无网卡 Linux 虚拟机中，所有受管网络请求必须经过 Guard 的固定最终出口校验；专用 Firefox 与专用 VSCode 使用独立配置目录与受管代理，互不串号。
-- **它不承诺什么**：CC Care 不是全系统防火墙；通过受控宿主机桥在 Mac 上显式执行的本机 Shell 命令仍使用宿主机网络；本地隔离无法控制 Anthropic 服务端策略，也不能撤回历史已被服务端关联的账号记录。
-- 详细边界与测试证据见 [docs/README.md](docs/README.md) 中的 `protection/` 与 `verification/` 文档。
+欢迎先阅读 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md)；如发现可能造成 IP 或凭据泄露的安全漏洞，请通过 [安全策略（SECURITY.md）](SECURITY.md) 私下反馈。
 
 ---
 
-## 仓库结构
+## 安全边界说明
+
+> [!NOTE]
+> **CC Care 追求可验证的工程边界，不夸大宣传：**
+> - **保护范围**：隔离容器后端下，受管 Claude 运行在无网卡 Linux VM 中，所有受管请求强制经过 Guard 固定出口校验；专用 Firefox 与专用 VSCode 使用独立配置目录与受管代理，互不串号。
+> - **明确边界**：CC Care 不是全系统防火墙；通过受控宿主机桥在 Mac 上显式执行的本机 Shell 命令仍走宿主机网络；本地隔离无法控制 Anthropic 服务端策略，也不能撤回历史上已被服务端关联的账号记录。
+> - 详细边界与测试证据见 [文档总索引（docs/README.md）](docs/README.md)。
+
+<details>
+<summary><b>展开查看仓库目录结构</b></summary>
+<br/>
 
 | 目录 / 文件 | 说明 |
 |---|---|
@@ -173,10 +228,13 @@ CC Care 追求的是**可验证的工程边界**，而不是夸大宣传：
 | `windows-app/`、`windows-native/` | 实验性 Windows 桌面壳（Tauri 2）与 Go 原生助手 |
 | `scripts/`、`test/` | 引擎拉取校验、构建打包、App 完整性校验与 1000+ 自动化测试 |
 | `vendor/` | 第三方 GPL 代理引擎的固定校验清单与对应源码（二进制由 `scripts/fetch-engines.sh` 按哈希拉取/构建） |
-| [docs/](docs/README.md) | 架构设计、安全保护边界、接入部署与验证记录 |
+| `docs/` | 架构设计、安全保护边界、接入部署、视觉素材与验证记录 |
+| `legacy/` | 上游旧版历史参考与兼容脚手架（不参与受管主流程） |
 | [AGENTS.md](AGENTS.md) | 面向人类与 AI 贡献者的架构约束与安全红线 |
 
 > 兼容性说明：为保留老用户的已有环境配置、设备身份与后台服务，内部数据目录 `~/.cac`、`CAC_*` 环境变量、`cac` 命令和 `local.cac.desktop` 标识保持稳定不变。
+
+</details>
 
 ---
 
