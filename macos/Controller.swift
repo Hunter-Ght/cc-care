@@ -5,7 +5,7 @@ import CryptoKit
 struct SetupStep: Decodable {let label:String;let state:String}
 struct SetupProgress: Decodable {let id:String;let environment:String;let state:String;let ownerRunning:Bool;let next:Int;let total:Int;let steps:[SetupStep];let error:String?}
 struct WorkflowRepairPlan:Decodable {let id:String;let workflowID:String;let environment:String;let changes:[String];let binary:String}
-enum SetupRun:Equatable {case stop,save,prepare,deploy,start}
+enum SetupRun:Equatable {case vzPrepare,strictPrepare,stop,save,prepare,deploy,start}
 enum SetupRunSaveKind:Equatable {case privateConnection,transitRefresh,devAcceleration,backend}
 /// What one confirmed run covers and how it ended, for the checklist. Presentation only; never admission.
 struct SetupRunRecord:Equatable {
@@ -215,6 +215,12 @@ struct EnvironmentSwitchBlocker:Identifiable {
         }
     }
     @Published var setupRunRecord:SetupRunRecord? = nil
+    /// When a long VM/Linux Claude download expires the 10-min connection preview before `.save`,
+    /// automatically re-run the preview and resume saving into the same SetupRun.
+    @Published var setupResumeSaveAfterPreview = false
+    /// Ordered stop commands for one-click multi-environment switching (strict-stop -> browser-close -> guard stop).
+    @Published var environmentSwitchStopQueue:[[String]] = []
+    @Published var environmentSwitchBatchActive = false
     var privatePreparePlanID = ""
     var preparationSoftware:[String:String] = [:]
     var connectionReadContext = ""
@@ -747,7 +753,7 @@ struct EnvironmentSwitchBlocker:Identifiable {
         guard let value,JSONSerialization.isValidJSONObject(value),let data=try? JSONSerialization.data(withJSONObject:value) else {assign(\.regionReport,nil);return}
         assign(\.regionReport,try? JSONDecoder().decode(RegionReport.self,from:data));if !regionLanguageEdited {assign(\.regionLanguageChoice,regionReport?.languagePolicy ?? "en-US")}
     }
-    func cancel() { setupRun=nil;setupRunSaveKind = .privateConnection;transitRefreshPlanning=false;transitRefreshAutomatic=false;transitRefreshPlanID="";transitRefreshPlanChanged=false;clearPreparationCheck();clearEnvironmentSelectionIntent();privatePreparePlanID="";privateContinueAfterSave=false;queue=[];workflowAuto=false;cancelRequested=true;runtimePreparation?.cancel(); if cancellable {progress="正在停止；已完成的配置不会自动撤销";if active?.isRunning == true {active?.terminate()}} else {progress="将在本步结束后停止；配置写入不会中途强杀"} }
+    func cancel() { setupRun=nil;setupRunSaveKind = .privateConnection;setupResumeSaveAfterPreview=false;environmentSwitchStopQueue=[];environmentSwitchBatchActive=false;transitRefreshPlanning=false;transitRefreshAutomatic=false;transitRefreshPlanID="";transitRefreshPlanChanged=false;clearPreparationCheck();clearEnvironmentSelectionIntent();privatePreparePlanID="";privateContinueAfterSave=false;queue=[];workflowAuto=false;cancelRequested=true;runtimePreparation?.cancel(); if cancellable {progress="正在停止；已完成的配置不会自动撤销";if active?.isRunning == true {active?.terminate()}} else {progress="将在本步结束后停止；配置写入不会中途强杀"} }
     var profileInputs:String {[env,usesPrivateConnection ? "private":proxyClient,node,nodeProvider,country,socket,controllerURL,secret,upstream,port,binary].joined(separator:"\u{0}")}
     func guardLabel(_ date:Date)->String {protectionSummary(date).title}
     var networkSummary:String {
@@ -1415,7 +1421,7 @@ struct EnvironmentSwitchBlocker:Identifiable {
                 else if args.prefix(2)==["desktop","extension-install"] || args.prefix(2)==["desktop","extension-status"],let bytes=result.0.data(using:.utf8),let value=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any] {consumeManagedExtension(value,stage:args[1]=="extension-install" && args.count==2);if args[1]=="extension-install" && args.count>2 {queue=[["desktop","program-versions",env]];pluginInstallProgress="配套安装文件已下载，当前程序没有更换。请预览要使用的版本。"}}
                 consumeProgramVersionResult(args,result.0)
                 if args.prefix(2)==["guard","stop"],programVersionPlan != nil {queue=[["desktop","program-versions",env],["desktop","dashboard",env]]}
-                if !requestedEnvironment.isEmpty && !cancelRequested && (args.prefix(2)==["guard","stop"] || args.prefix(2)==["desktop","browser-close"]) {
+                if !requestedEnvironment.isEmpty && !cancelRequested && !environmentSwitchBatchActive && (args.prefix(2)==["guard","stop"] || args.prefix(2)==["desktop","browser-close"]) {
                     queue.append(["desktop","environment-switch-check",requestedEnvironment])
                 }
                 if args.prefix(2)==["desktop","private-engine-apply"] {queue=[["desktop","profile",env],["desktop","dashboard",env]]}
@@ -1470,12 +1476,18 @@ struct EnvironmentSwitchBlocker:Identifiable {
                 if writes {environmentCatalogObservedAt=nil}
                 if writes && queue.isEmpty && !workflowAuto && !(args.first=="desktop" && (args.dropFirst().first ?? "").hasPrefix("workflow-")) {queue=[["desktop","dashboard",env]]}
                 if !queue.isEmpty { let next=queue.removeFirst();run(next) }
+                else if setupResumeSaveAfterPreview && args.prefix(2)==["desktop","private-engine-plan"] {
+                    setupResumeSaveAfterPreview=false
+                    if let plan=privateConnectionPlan,privatePlanIsCurrent,setupRun != nil {saveInRun(plan.id)}
+                    else {setupRun=nil}
+                }
+                else if continueEnvironmentSwitchBatch(after:args) {}
                 else if programPreparationAfterSave && args.prefix(2)==["desktop","program-versions"] {programPreparationAfterSave=false;setup()}
                 else if privateContinueAfterSave && args.prefix(2)==["desktop","dashboard"] {privateContinueAfterSave=false;runSetupThrough()}
                 else if continueSpeedFlows(after:args) {}
                 else if backendFollowUpsDue {continueBackendFollowUps()}
                 else {continueSetupRun(after:args)}
-            } else {strictBuildFraction=nil;if strictPrepare {strictBuildProgress=""};if args.prefix(2)==["desktop","transit-refresh-plan"] {noteTransitRefreshFailure(result.0)};transitRefreshPlanning=false;transitRefreshAutomatic=false;transitRefreshPlanID="";transitRefreshPlanChanged=false;let lowerErr=result.0.lowercased();if lowerErr.contains("protected vscode") || lowerErr.contains("cac vscode wrapper drift") {deploymentChanged();setChangeFlow("prepare")};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("tool-exit-") {toolExitError=hint(result.0);refreshToolExitsInBackground()};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("workflow-") {preparationIssue=hint(result.0);preparationNoticeRevision += 1};programPreparationAfterSave=false;browserWebOpening=false;browserWebAfterReady=nil;let failureHint=hint(result.0);let isEnvAction=args.first=="desktop" && ["environment-delete-plan","environment-delete-apply","environment-archive","environment-restore","environment-rename","environment-create"].contains(args.dropFirst().first ?? "");resultSummary=isEnvAction ? failureHint : "";if isEnvAction {environmentNotice=failureHint};privateContinueAfterSave=false;setupRun=nil;queue=[];backendMigrationFollowUps=[];networkCommandFailed(args);subscriptionCommandFailed(args);manualNodeCommandFailed(args);workflowAuto=false;selectingProfile=false;automaticStartup=false;progress=failureHint;accountCommandFailed(args,reason:result.0);if extensionInstall {extensionInstallDidFail(result.0,cancelled:cancelRequested)};if args.prefix(2)==["desktop","data-apply"] {dataPreview=nil;dataReport=nil};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("storage-") {storagePreview=nil;storageSelection=[];if args.prefix(2)==["desktop","storage-apply"] {storageReport=nil}}}
+            } else {strictBuildFraction=nil;if strictPrepare {strictBuildProgress=""};if args.prefix(2)==["desktop","transit-refresh-plan"] {noteTransitRefreshFailure(result.0)};transitRefreshPlanning=false;transitRefreshAutomatic=false;transitRefreshPlanID="";transitRefreshPlanChanged=false;setupResumeSaveAfterPreview=false;environmentSwitchStopQueue=[];environmentSwitchBatchActive=false;let lowerErr=result.0.lowercased();if lowerErr.contains("protected vscode") || lowerErr.contains("cac vscode wrapper drift") {deploymentChanged();setChangeFlow("prepare")};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("tool-exit-") {toolExitError=hint(result.0);refreshToolExitsInBackground()};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("workflow-") {preparationIssue=hint(result.0);preparationNoticeRevision += 1};programPreparationAfterSave=false;browserWebOpening=false;browserWebAfterReady=nil;let failureHint=hint(result.0);let isEnvAction=args.first=="desktop" && ["environment-delete-plan","environment-delete-apply","environment-archive","environment-restore","environment-rename","environment-create"].contains(args.dropFirst().first ?? "");resultSummary=isEnvAction ? failureHint : "";if isEnvAction {environmentNotice=failureHint};privateContinueAfterSave=false;setupRun=nil;queue=[];backendMigrationFollowUps=[];networkCommandFailed(args);subscriptionCommandFailed(args);manualNodeCommandFailed(args);workflowAuto=false;selectingProfile=false;automaticStartup=false;progress=failureHint;accountCommandFailed(args,reason:result.0);if extensionInstall {extensionInstallDidFail(result.0,cancelled:cancelRequested)};if args.prefix(2)==["desktop","data-apply"] {dataPreview=nil;dataReport=nil};if args.first=="desktop",(args.dropFirst().first ?? "").hasPrefix("storage-") {storagePreview=nil;storageSelection=[];if args.prefix(2)==["desktop","storage-apply"] {storageReport=nil}}}
         }
         if let timeout=Self.commandTimeout(args) {Task { try? await Task.sleep(for:.seconds(timeout));if generation==ticket && busy && cancellable {queue=[];progress="操作超时，正在停止";if p.isRunning {p.terminate()}} }}
     }
@@ -1503,7 +1515,72 @@ extension Controller {
         defaults.set(requestedEnvironmentFresh,forKey:"cac.environment.pendingFresh")
     }
     func clearEnvironmentSelectionIntent() {
-        requestedEnvironment="";requestedEnvironmentFresh=false;environmentSwitchBlockers=[];environmentLaunchContinuation=nil;environmentLaunchAdmitted=false;browserWebOpening=false;browserWebAfterReady=nil;persistEnvironmentSelectionIntent()
+        requestedEnvironment="";requestedEnvironmentFresh=false;environmentSwitchBlockers=[];environmentSwitchStopQueue=[];environmentSwitchBatchActive=false;environmentLaunchContinuation=nil;environmentLaunchAdmitted=false;browserWebOpening=false;browserWebAfterReady=nil;persistEnvironmentSelectionIntent()
+    }
+    private static let autoStoppableBlockerKinds:Set<String> = ["strict-container","browser","guard","guard-service","private-engine","service-start"]
+    var autoStoppableSwitchBlockers:[EnvironmentSwitchBlocker] {
+        environmentSwitchBlockers.filter { b in
+            let isArchived = environmentCatalog.first(where:{$0.environment==b.environment})?.archived == true
+            return !isArchived && (Self.autoStoppableBlockerKinds.contains(b.kind) || b.action=="strict-stop")
+        }
+    }
+    var manualSwitchBlockers:[EnvironmentSwitchBlocker] {
+        environmentSwitchBlockers.filter { b in
+            let isArchived = environmentCatalog.first(where:{$0.environment==b.environment})?.archived == true
+            return isArchived || (!Self.autoStoppableBlockerKinds.contains(b.kind) && b.action != "strict-stop")
+        }
+    }
+    var canOneClickStopAndSwitch:Bool {
+        !requestedEnvironment.isEmpty && !autoStoppableSwitchBlockers.isEmpty && manualSwitchBlockers.isEmpty
+    }
+    /// Ordered safe shutdown commands for multi-environment switch: containers -> dedicated Firefox -> Guard.
+    func buildEnvironmentSwitchStopCommands()->[[String]] {
+        var containerEnvs:[String]=[]
+        var browserEnvs:[String]=[]
+        var guardEnvs:[String]=[]
+        for b in autoStoppableSwitchBlockers {
+            if b.kind=="strict-container" || b.action=="strict-stop" {
+                if !containerEnvs.contains(b.environment) {containerEnvs.append(b.environment)}
+            } else if b.kind=="browser" {
+                if !browserEnvs.contains(b.environment) {browserEnvs.append(b.environment)}
+            } else if ["guard","guard-service","private-engine","service-start"].contains(b.kind) {
+                if !guardEnvs.contains(b.environment) {guardEnvs.append(b.environment)}
+            }
+        }
+        return containerEnvs.map{["desktop","strict-stop",$0]}
+            + browserEnvs.map{["desktop","browser-close",$0]}
+            + guardEnvs.map{["guard","stop","--env",$0]}
+    }
+    var environmentSwitchStopStepLabels:[String] {
+        buildEnvironmentSwitchStopCommands().map { cmd in
+            if cmd.prefix(2)==["desktop","strict-stop"],let id=cmd.last {return "停止“\(environmentTitle(id))”的隔离容器"}
+            if cmd.prefix(2)==["desktop","browser-close"],let id=cmd.last {return "退出“\(environmentTitle(id))”的专用 Firefox"}
+            if cmd.prefix(2)==["guard","stop"],let id=cmd.last {return "停止“\(environmentTitle(id))”的后台保护"}
+            return DesktopText.title(cmd)
+        } + ["重新检查并切换到“\(environmentTitle(requestedEnvironment))”"]
+    }
+    func startEnvironmentSwitchStopAll() {
+        guard !busy,canOneClickStopAndSwitch else {return}
+        let cmds=buildEnvironmentSwitchStopCommands()
+        guard !cmds.isEmpty else {return}
+        environmentSwitchBatchActive=true
+        environmentSwitchStopQueue=Array(cmds.dropFirst())
+        run(cmds[0])
+    }
+    @discardableResult func continueEnvironmentSwitchBatch(after args:[String])->Bool {
+        guard environmentSwitchBatchActive else {return false}
+        guard !requestedEnvironment.isEmpty,!cancelRequested else {
+            environmentSwitchBatchActive=false;environmentSwitchStopQueue=[];return false
+        }
+        if !environmentSwitchStopQueue.isEmpty {
+            let next=environmentSwitchStopQueue.removeFirst()
+            run(next)
+            return true
+        }
+        environmentSwitchBatchActive=false
+        guard args.prefix(2) != ["desktop","environment-switch-check"] else {return false}
+        run(["desktop","environment-switch-check",requestedEnvironment])
+        return true
     }
     func refreshEnvironmentCatalog() {guard !busy else{return};run(["desktop","environments"])}
     func consumeEnvironmentCatalog(_ rows:[[String:Any]]) {
@@ -2194,7 +2271,7 @@ extension Controller {
         let exitHop=hasTransit ? 2:1
         if let stage=setupRun {
             switch stage {
-            case .stop,.save,.prepare,.deploy:return .probing(activeHop:0)
+            case .vzPrepare,.strictPrepare,.stop,.save,.prepare,.deploy:return .probing(activeHop:0)
             case .start:return .probing(activeHop:exitHop)
             }
         }
@@ -2225,21 +2302,74 @@ extension Controller {
     var pendingUsesStructuredSheet:Bool {
         guard let args=pending else{return false}
         if args==["desktop-save-restart"] || args==["desktop-update"] || args==["desktop-transit-refresh"] || args==["desktop-dev-accel-save"] {return true}
+        if args.first=="desktop-switch-stop-all" {return true}
         if args==["desktop-setup"] && dedicatedEngine {return true}
         if args.prefix(2)==["desktop","node-certificate-trust"] {return true}
         if args.first=="desktop",["vz-prepare","strict-prepare","vz-migrate-env","strict-cleanup"].contains(args.dropFirst().first ?? "") {return true}
         return false
     }
+    var isAccountLoggedIn:Bool {currentAccountStatus?.maskedEmail.isEmpty == false}
+    var isAccountSignedOut:Bool {["signedout","signed-out"].contains(currentAccountStatus?.state ?? "")}
+    var legacyBoundWithUnverifiedSessions:Bool {
+        guard let s=strictStatus else {return false}
+        return !s.available && !s.context.isEmpty && s.context != "embedded-vz" && s.sessionCount > 0
+    }
+    var strictNeedsVZStep:Bool {
+        guard isContainerBackend,!legacyBoundWithUnverifiedSessions,let s=strictStatus else {return false}
+        let vz=s.vz
+        guard vz.supported && vz.available else {return false}
+        let boundLegacy = !s.available && !s.context.isEmpty && s.context != "embedded-vz"
+        if boundLegacy {return !vz.migrationReady}
+        return !s.available || (s.context == "embedded-vz" && vz.needsRebuild)
+    }
+    var strictNeedsImageStep:Bool {
+        guard isContainerBackend,!legacyBoundWithUnverifiedSessions,let s=strictStatus else {return false}
+        if strictNeedsVZStep {return true}
+        return s.available && !s.containerReady
+    }
+    var firstSetupNeedsContainerBase:Bool {strictNeedsVZStep || strictNeedsImageStep}
+    var containerBaseFullyReady:Bool {
+        guard isContainerBackend else {return true}
+        guard let s=strictStatus else {return false}
+        let usingVZ = s.context == "embedded-vz"
+        return s.available && s.containerReady && (!usingVZ || !s.vz.needsRebuild)
+    }
     // MARK: One confirmed run
-    func beginSetupRunRecord(stop:Bool,save:Bool=false) {setupRunAutomatic=false;setupRunRecord=SetupRunRecord(environment:env,steps:(stop ? [.stop]:[])+(save ? [.save]:[])+[.prepare,.deploy,.start])}
-    /// The previewed connection is saved inside the run: stop (when running), save, prepare, write, start.
+    func beginSetupRunRecord(stop:Bool,save:Bool=false,vzPrepare:Bool=false,strictPrepare:Bool=false) {
+        setupRunAutomatic=false
+        setupRunRecord=SetupRunRecord(
+            environment:env,
+            steps:(vzPrepare ? [.vzPrepare]:[])+(strictPrepare ? [.strictPrepare]:[])+(stop ? [.stop]:[])+(save ? [.save]:[])+[.prepare,.deploy,.start]
+        )
+    }
+    /// The previewed connection is saved inside the run: optional VM/Linux Claude prep (first setup), stop (when running), save, prepare, write, start.
     var canSaveAndRestart:Bool {usesPrivateConnection && privateNodeReady && privatePlanIsCurrent && privateConnectionNeedsSave && !busy}
-    func saveAndRestart() {
+    func saveAndRestart(includeContainerBase:Bool=false) {
         guard canSaveAndRestart,let plan=privateConnectionPlan else {progress="设置已改变，请重新预览。";return}
+        let needVZ = includeContainerBase && strictNeedsVZStep
+        let needStrict = includeContainerBase && strictNeedsImageStep
         let stop=configured && workbenchCanStop
         setupRunSaveKind = .privateConnection
-        beginSetupRunRecord(stop:stop,save:true)
-        if stop {setupRun = .stop;run(["guard","stop","--env",env])} else {saveInRun(plan.id)}
+        setupResumeSaveAfterPreview=false
+        beginSetupRunRecord(stop:stop,save:true,vzPrepare:needVZ,strictPrepare:needStrict)
+        if needVZ {setupRun = .vzPrepare;run(["desktop","vz-prepare"])}
+        else if needStrict {setupRun = .strictPrepare;run(["desktop","strict-prepare",env])}
+        else if stop {setupRun = .stop;run(["guard","stop","--env",env])}
+        else {saveInRun(plan.id)}
+    }
+    private func advanceToStopOrSaveInRun() {
+        if setupRunRecord?.steps.contains(.stop) == true && configured && workbenchCanStop {
+            setupRun = .stop;run(["guard","stop","--env",env])
+        } else if privatePlanIsCurrent,let plan=privateConnectionPlan {
+            saveInRun(plan.id)
+        } else if privateNodeReady {
+            // Long VM / Linux Claude download may expire the 10-min preview; re-preview seamlessly then save.
+            setupResumeSaveAfterPreview=true
+            setupRun = .save
+            previewPrivateConnection()
+        } else {
+            progress="预览已过期或设置已改变，请重新预览后再保存。";setupRun=nil;setupRunRecord?.failed = .save
+        }
     }
     private func saveInRun(_ id:String) {
         guard privatePlanIsCurrent,privateApplyPlanIsCurrent(id) else {progress="预览已过期或设置已改变，请重新预览后再保存。";setupRun=nil;setupRunRecord?.failed = .save;return}
@@ -2250,7 +2380,7 @@ extension Controller {
     func dismissSetupRun() {guard setupRun==nil else{return};setupRunRecord=nil;setupRunSaveKind = .privateConnection}
     var backgroundNeedsUpdate:Bool {configured && setupEvidence?.backgroundRuntimeCurrent==false}
     /// The steps one confirmation covers, for the confirmation text and the progress row.
-    var setupRunSteps:[String] {(workbenchCanStop ? ["停止保护"]:[])+["准备专用程序","写入后台设置","启动保护并检查连接"]}
+    var setupRunSteps:[String] {(workbenchCanStop ? ["停止保护"]:[])+[isContainerBackend ? "准备浏览器与保护":"准备专用程序","写入后台设置","启动保护并检查连接"]}
     /// Prepare, and in private mode continue through writing and starting. Never closes windows.
     func runSetupThrough() {
         guard !busy else{return}
@@ -2272,11 +2402,29 @@ extension Controller {
     /// backend checks; a failure, refusal, cancellation or environment change ends the run.
     func continueSetupRun(after args:[String]) {
         guard let stage=setupRun else{return}
+        let strictStep = stage == .vzPrepare || stage == .strictPrepare
         // Before the save step the previewed change is still a draft, and a first setup has no saved backend yet.
-        let saveNext=stage == .stop && setupRunRecord?.steps.contains(.save)==true
-        guard dedicatedEngine || saveNext,saveNext || !hasConfigurationDraft,setupEvidence?.interrupted != true else {setupRun=nil;return}
-        guard args.prefix(2)==["desktop","dashboard"] || stage == .start else{return}
+        let saveNext=(stage == .stop || strictStep) && setupRunRecord?.steps.contains(.save)==true
+        guard dedicatedEngine || saveNext || strictStep,saveNext || strictStep || !hasConfigurationDraft,setupEvidence?.interrupted != true else {setupRun=nil;return}
+        guard args.prefix(2)==["desktop","dashboard"] || stage == .start || (strictStep && args.prefix(2)==["desktop","strict-status"]) else{return}
         switch stage {
+        case .vzPrepare:
+            guard strictStatus?.available == true && strictStatus?.vz.needsRebuild != true else {
+                progress="内置 Apple 虚拟机尚未就绪，请检查状态后重试。";setupRun=nil;return
+            }
+            if setupRunRecord?.steps.contains(.strictPrepare) == true && strictStatus?.containerReady != true {
+                setupRun = .strictPrepare;run(["desktop","strict-prepare",env])
+            } else {
+                if strictStatus?.containerReady == true {
+                    setupRunRecord?.steps.removeAll{$0 == .strictPrepare}
+                }
+                advanceToStopOrSaveInRun()
+            }
+        case .strictPrepare:
+            guard strictStatus?.containerReady == true else {
+                progress="隔离镜像或 Linux 版 Claude 尚未就绪，请检查后重试。";setupRun=nil;return
+            }
+            advanceToStopOrSaveInRun()
         case .stop:
             if saveNext {
                 switch setupRunSaveKind {
@@ -2307,6 +2455,7 @@ extension Controller {
                 finishSpeedSetupRunIfNeeded()
                 pruneStorageAfterRun()
                 if isContainerBackend {refreshStrictStatusInBackground(force:true)}
+                refreshAccountInBackground(force:true)
             }
             setupRun=nil
             if backendFollowUpsDue {continueBackendFollowUps()}

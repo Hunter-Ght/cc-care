@@ -294,7 +294,23 @@ extension MainView {
             case "登录与网页版":
                 subpage(.claude,"登录与网页版",lead:"VSCode 和终端共用这个环境的 Claude 登录；网页版在专用 Firefox 里单独登录。") {login}
             case "程序版本":
-                subpage(.claude,"程序版本",lead:"专用 VSCode 插件和 CLI 成套管理。下载和审核都不会替换正在使用的程序；切换前先预览。") {if m.isContainerBackend {containerVersionCard;containerPanelCard;Text("下面是旧模式曾使用的插件与 CLI，可在程序与存储中查看。").font(.caption).foregroundStyle(.secondary).padding(.horizontal,4);programVersionsCard;managedExtensionCard} else {programVersionsCard;managedExtensionCard;containerPanelCard};programStorageGroup}
+                subpage(.claude,"程序版本",lead:m.isContainerBackend ? "容器里的 Linux 版 Claude 与可选的 VSCode 面板插件均经 SHA-256 核验；账号、对话与节点保持原样。":"专用 VSCode 插件和 CLI 成套管理。下载和审核都不会替换正在使用的程序；切换前先预览。") {
+                    if m.isContainerBackend {
+                        containerVersionCard
+                        containerPanelCard
+                        CareGroup {
+                            CareMore("旧原生模式的历史版本（容器模式无需使用）") {
+                                programVersionsCard
+                                managedExtensionCard
+                            }
+                        }
+                    } else {
+                        programVersionsCard
+                        managedExtensionCard
+                        containerPanelCard
+                    }
+                    programStorageGroup
+                }
             default:claudeOverview
             }
         }
@@ -318,8 +334,10 @@ extension MainView {
                     }
                 }
             }
-            CareGroup(title:"账号",detail:"终端、Cindy 和专用 VSCode 共用登录；网页版单独登录") {
+            CareGroup(title:"账号",detail:"终端、Orca、Cindy 和专用 VSCode 共用登录；网页版单独登录") {
                 CareNavRow(title:"Claude Code 账号",icon:"person.crop.circle",value:accountValue.0,detail:m.isContainerBackend ? "登录、重新登录都在这里，在隔离容器里完成":"",warning:m.currentAccountStatus==nil){claudeTab="账号与登录"}
+                CareDivider()
+                CareNavRow(title:"用量查询等请求（/usage）",icon:"gauge.with.dots.needle.bottom.50percent",value:!m.hasChecked ? "尚未检查":m.nonessentialAllowed ? "已放行":"默认拦截（防 429）",detail:"控制 /usage、订阅余量等非必要后台请求"){claudeTab="账号与登录"}
                 CareDivider()
                 CareNavRow(title:"登录帮助",icon:"questionmark.circle",detail:"登录窗口没弹出、粘贴授权链接、网页检测说明"){claudeTab="登录与网页版"}
             }.careFootnote("网页版在专用 Firefox 中单独登录；不会把网页登录当作 CLI 已登录。")
@@ -431,6 +449,22 @@ extension MainView {
                 CareRow("网页账号","请在专用 Firefox 内查看")
                 CareText("这里不会把 Cookie 或浏览器已登录当作 CLI、插件已登录。需要授权时请在这个环境的专用 Firefox 中确认账号。")
             }
+            nonessentialRequestsGroup
+        }
+    }
+    var nonessentialRequestsGroup:some View {
+        CareGroup(title:"用量查询等请求（/usage）",detail:"Claude 的非必要请求：/usage、订阅余量、插件目录") {
+            CareRow("当前",!m.hasChecked ? "尚未检查":m.nonessentialAllowed ? "允许，经后台保护发出":"阻止（默认）",help:"Claude 把用量查询、订阅余量、插件目录等归为非必要请求。阻止时，第一条消息之前 /usage 读不到。允许后这些请求经这个环境的后台保护发出。受管连接会拦截已知遥测地址。默认阻止可减少后台频繁调用 /api/oauth/usage 触发 429 限流；第一条消息后仍可从正常响应头获取余量。开启后请避免同时使用 CodexBar 或 OpenUsage 等第三方用量轮询工具。更改前请先保存工作，退出这个环境打开的 Claude 终端、VSCode 和 Firefox，再停止保护。保存后按提示重新准备、写入后台设置并启动保护。") {
+                VStack(alignment:.trailing,spacing:3) {
+                    Toggle("允许非必要请求",isOn:Binding(
+                        get:{m.nonessentialAllowed},
+                        set:{allow in m.request(["privacy","requests",allow ? "allow":"block","--env",m.env])}
+                    )).toggleStyle(.switch).labelsHidden().accessibilityLabel("允许非必要请求").disabled(m.busy || !m.hasChecked)
+                    Text("改动后需要重新准备并重启保护").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            CareDivider()
+            CareText("默认阻止这些请求可减少后台频繁请求 /api/oauth/usage 触发 429 限流；第一条消息后仍可从正常响应头看到余量。允许后它们经这个环境的后台保护发出，遥测与错误上报始终关闭。")
         }
     }
 
@@ -519,18 +553,8 @@ extension MainView {
                 }
             }
             }
-            CareGroup(title:"用量查询等请求",detail:"Claude 的非必要请求：/usage、订阅余量、插件目录") {
-                CareRow("当前",!m.hasChecked ? "尚未检查":m.nonessentialAllowed ? "允许，经后台保护发出":"阻止（默认）",help:"Claude 把用量查询、订阅余量、插件目录等归为非必要请求。阻止时，第一条消息之前 /usage 读不到。允许后这些请求经这个环境的后台保护发出。受管连接会拦截已知遥测地址。默认阻止可减少后台频繁调用 /api/oauth/usage 触发 429 限流；第一条消息后仍可从正常响应头获取余量。开启后请避免同时使用 CodexBar 或 OpenUsage 等第三方用量轮询工具。更改前请先保存工作，退出这个环境打开的 Claude 终端、VSCode 和 Firefox，再停止保护。保存后按提示重新准备专用程序、写入后台设置并启动保护。") {
-                    VStack(alignment:.trailing,spacing:3) {
-                        Toggle("允许非必要请求",isOn:Binding(
-                            get:{m.nonessentialAllowed},
-                            set:{allow in m.request(["privacy","requests",allow ? "allow":"block","--env",m.env])}
-                        )).toggleStyle(.switch).labelsHidden().accessibilityLabel("允许非必要请求").disabled(m.busy || !m.hasChecked)
-                        Text("改动后需要重新准备并重启保护").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                CareDivider()
-                CareText("默认阻止这些请求，所以第一条消息之前 /usage 读不到。允许后它们经这个环境的后台保护发出；遥测与错误上报始终关闭。更改前请退出专用窗口并停止保护；保存后需要重新准备专用程序并写入后台设置。")
+            CareGroup(title:"用量查询等请求") {
+                CareNavRow(title:"/usage 与订阅余量策略",icon:"gauge.with.dots.needle.bottom.50percent",value:!m.hasChecked ? "尚未检查":m.nonessentialAllowed ? "允许":"默认阻止",detail:"已整合至「账号与登录」页面统一管理"){claudeTab="账号与登录"}
             }
             if !m.isContainerBackend {cliNetworkSandboxGroup}
             gitGuardGroup

@@ -494,22 +494,24 @@ private struct SetupErrorDetailToggle:View {
 extension MainView {
     var firstSetupJourney:some View {
         let viewing=m.journeyViewedIndex,finished=m.configured && !m.journeyNeedsAttention
+        let baseReady=m.containerBaseFullyReady
         // Before setup finishes only the workbench exists; afterwards return where the setup page was opened.
         let back=m.configured ? CareSection.resolve(m.journeyReturnPage,tab:""):.work
         let stepProgress:Int = {
             if viewing==1 {return 0}
-            if finished {return 3}
+            if finished && baseReady && m.isAccountLoggedIn {return 4}
+            if finished && baseReady {return 3}
             if m.setupRun == .start || m.visibleSetupRun?.failed == .start || m.journeyStage == "check" {return 2}
             return 1
         }()
         return VStack(alignment:.leading,spacing:22) {
             HStack(alignment:.center) {
-                backRow(back.rawValue){m.revealSetupAdvanced=false;navigate(back)}.disabled(m.busy)
+                backRow(back.rawValue){m.revealSetupAdvanced=false;navigate(back)}
                 Spacer(minLength:12)
                 if m.configured {
                     HStack(spacing:6) {
-                        Circle().fill(finished ? Color.careAccent:CareTone.active.color).frame(width:7,height:7)
-                        Text(finished ? "已就绪 · "+m.configurationTitle:"正在调整 · "+m.configurationTitle).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Circle().fill(finished && baseReady ? Color.careAccent:CareTone.active.color).frame(width:7,height:7)
+                        Text(finished && baseReady ? "已就绪 · "+m.configurationTitle:"正在调整 · "+m.configurationTitle).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     }.padding(.horizontal,10).padding(.vertical,4.5).background(Color.black.opacity(0.04),in:Capsule())
                 } else {
                     firstSetupProgress(stepProgress)
@@ -519,23 +521,34 @@ extension MainView {
                 CareBanner(title:"上次写入意外中断，需要先处理",detail:"已完成的改动有记录。先在“资料与备份”查看修改记录，决定继续或撤销，再回来继续设置。",tone:.danger) {
                     Button("查看修改记录"){jump(.recovery,tab:"修改记录")}.buttonStyle(.carePrimary)
                 }.disabled(m.busy)
-            } else if viewing==1 {firstSetupNode.disabled(m.busy)}
-            else {firstSetupFinish(finished)}
+            } else {
+                ZStack(alignment:.topLeading) {
+                    if viewing==1 {
+                        firstSetupNode.disabled(m.busy)
+                            .id("setup-step-1")
+                            .transition(.asymmetric(insertion:.opacity.combined(with:.offset(x:-14)),removal:.opacity))
+                    } else {
+                        firstSetupFinish(finished)
+                            .id("setup-step-2")
+                            .transition(.asymmetric(insertion:.opacity.combined(with:.offset(x:14)),removal:.opacity))
+                    }
+                }.careAnimation(CareMotion.snappy,value:viewing == 1)
+            }
         }.padding(.top,2)
     }
-    /// 选节点 · 准备程序 · 启动检查. `current` 3 means everything is done.
+    /// 选节点 · 准备环境 · 启动检查 · 登录使用. `current` 4 means everything including login is done.
     func firstSetupProgress(_ current:Int)->some View {
-        let labels=["选节点","准备程序","启动检查"]
-        return HStack(spacing:8) {
+        let labels=["选节点","准备环境","启动检查","登录使用"]
+        return HStack(spacing:6) {
             ForEach(Array(labels.enumerated()),id:\.offset) {index,name in
                 if index>0 {
                     ZStack(alignment:.leading) {
                         Capsule().fill(Color.black.opacity(0.09))
                         Capsule().fill(Color.careAccent).scaleEffect(x:current>=index ? 1:0,y:1,anchor:.leading)
-                    }.frame(width:30,height:2).careAnimation(CareMotion.gentle,value:current)
+                    }.frame(width:22,height:2).careAnimation(CareMotion.gentle,value:current)
                 }
                 let canJumpBack = index==0 && current>0 && !m.busy && m.setupRun==nil
-                let content = HStack(spacing:6) {
+                let content = HStack(spacing:5) {
                     ZStack {
                         Circle().fill(index<current ? Color.careAccent.opacity(0.14):index==current ? Color.careInk:Color.black.opacity(0.06))
                         if index<current {Image(systemName:"checkmark").font(.system(size:8.5,weight:.bold)).foregroundStyle(Color.careAccent)}
@@ -549,7 +562,7 @@ extension MainView {
                     content
                 }
             }
-        }.accessibilityElement(children:.ignore).accessibilityLabel("第 \(min(current,2)+1) 步，共 3 步")
+        }.accessibilityElement(children:.ignore).accessibilityLabel("第 \(min(current,3)+1) 步，共 4 步")
     }
     func firstSetupTitle(_ title:String,_ lead:String)->some View {
         VStack(alignment:.leading,spacing:8) {
@@ -602,22 +615,25 @@ extension MainView {
         .onAppear {if !m.configured && m.journeyInspection == nil {m.showJourneyStep(1)}}
         .onChange(of:m.env) {_,_ in if !m.configured && m.journeyInspection == nil {m.showJourneyStep(1)}}
     }
-    /// Leaves the node screen. The connection preview is read here so the last screen opens ready to start.
+    /// Leaves the node screen. The connection preview and container base status are read here so the next screen opens ready to start.
     func firstSetupContinue() {
         guard m.nodeReady,m.endpointDNSReady,!m.busy else{return}
         m.showJourneyStep(2)
+        if m.isContainerBackend && m.strictStatus == nil {m.refreshStrictStatusInBackground(force:true)}
         if !m.discoveryComplete {m.run(["desktop","discover"])}
         else if m.softwareReady && m.needsPrivateConnectionConfirmation && !m.privatePlanIsCurrent {m.previewPrivateConnection()}
     }
 
-    // Screen 2: one checklist. A confirmed run shows its own steps; otherwise the rows come from the
-    // same evidence the backend reports. Nothing here is remembered.
+    // Screen 2: single unified checklist combining software check, shared Apple VM / Linux Claude base,
+    // connection save, browser & guard prep, and final login handoff.
     func firstSetupFinish(_ finished:Bool)->some View {
         let softwareOK=m.discoveryComplete && m.softwareReady
+        let baseReady=m.containerBaseFullyReady
+        let allFinished=finished && baseReady
         let record=m.visibleSetupRun
         let running=m.busy || m.setupRun != nil || setupStartPending
         let items:[CareChecklistItem]
-        if let record,!(record.finished && finished) {
+        if let record,!(record.finished && allFinished) {
             items=(m.configured ? []:[CareChecklistItem(id:"software",title:"需要的软件",detail:m.isContainerBackend ? "Firefox 已就绪（纯容器模式无需 Mac 版 Claude 程序与预加载）":"VSCode、Firefox 和 Claude 程序都已找到",state:.done)])+setupRunItems(record)
         } else {
             let phases=m.journeyPreparationPhases
@@ -629,24 +645,64 @@ extension MainView {
                 if !missing.isEmpty {return "还缺少："+missing.joined(separator:"、")}
                 return m.isContainerBackend ? "检查登录用 Firefox（纯容器模式无需 Mac 版 Claude 插件）":"检查 VSCode、Firefox 和配套 Claude 插件"
             }()
-            let rows:[(String,String,String,Bool)]=[
-                ("software","需要的软件",softwareDetail,softwareOK),
+            let containerDetail:String = {
+                guard let s=m.strictStatus else {return m.strictChecking ? "正在检查本机内置 Apple 虚拟机与 Linux 版 Claude 状态…":"将检查本机内置 Apple 虚拟机与 Linux 版 Claude"}
+                if baseReady {return "已共用本机底座（\(s.runtimeTitle) · Claude Code \(s.claudeVersion)），跳过下载"}
+                if m.legacyBoundWithUnverifiedSessions {return "\(s.runtimeTitle) 中有未核对的旧会话，需先打开核对或停止"}
+                let boundLegacy = !s.available && !s.context.isEmpty && s.context != "embedded-vz"
+                if boundLegacy && s.vz.supported && s.vz.migrationReady {return "内置 Apple 虚拟机已就绪，可直接一键切换"}
+                if m.strictNeedsVZStep && m.strictNeedsImageStep {
+                    return s.vz.needsRebuild ? "内置 Apple 虚拟机有组件更新（约 2 分钟），并核对 Linux 版 Claude":"首次全机准备：内置 Apple 虚拟机（约 230 MB）+ Linux 版 Claude（约 200 MB）"
+                }
+                if m.strictNeedsVZStep {return s.vz.baseImageReady ? "Debian 13 镜像已就绪，点击即可初始化内置 Apple 虚拟机":"首次全机准备：下载官方 Debian 13 镜像（约 230 MB，支持断点续传）"}
+                if m.strictNeedsImageStep {return s.imageReady ? "系统镜像已就绪，还需下载 Linux 版 Claude（约 200 MB，SHA-256 校验）":"核对隔离系统镜像与 Linux 版 Claude（约 200 MB）"}
+                return s.reason.isEmpty ? "当前 Mac 暂不支持内置 Apple 虚拟机":s.reason
+            }()
+            var rows:[(String,String,String,Bool)]=[
+                ("software","需要的软件",softwareDetail,softwareOK)
+            ]
+            if m.isContainerBackend {
+                rows.append(("container","全机隔离底座（准备一次）",containerDetail,baseReady))
+            }
+            rows += [
                 ("save","保存这套连接","节点、出口国家和网卡",softwareOK && saved),
                 ("prepare",m.isContainerBackend ? "准备浏览器与保护":"准备专用程序",prepared && !written ? "已准备，接着写入后台设置":(m.isContainerBackend ? "专用 Firefox 与隔离容器启动器":"专用 Claude、插件和 Firefox"),softwareOK && saved && prepared),
                 ("deploy","写入后台设置","启动器和后台保护的设置",softwareOK && saved && written),
                 ("start","启动保护并检查连接","检查实际出口是否和选的一致",finished)
-            ].filter{!m.configured || $0.0 != "software"}
-            let current=finished ? nil:rows.firstIndex{!$0.3}
-            let failure = !running && !finished && (m.failed || !m.preparationFailureText.isEmpty)
+            ]
+            rows = rows.filter { row in
+                if m.configured && row.0 == "software" {return false}
+                if m.configured && row.0 == "container" && baseReady {return false}
+                return true
+            }
+            let current=allFinished ? nil:rows.firstIndex{!$0.3}
+            let failure = !running && !allFinished && (m.failed || !m.preparationFailureText.isEmpty)
             items=rows.enumerated().map {index,row in
                 let isSoftwareRow = row.0 == "software"
-                let state:CareStepState = row.3 || finished ? .done : index != current ? .waiting : (isSoftwareRow && !softwareOK && !running) ? (m.discoveryComplete ? .failed:.waiting) : failure ? .failed : running ? .running : .waiting
+                let isContainerRow = row.0 == "container"
+                let state:CareStepState = {
+                    if row.3 || allFinished {return .done}
+                    if isContainerRow && running && !m.strictBuildProgress.isEmpty {return .running}
+                    if isContainerRow && m.legacyBoundWithUnverifiedSessions {return .failed}
+                    if isContainerRow && !baseReady && finished {return .waiting}
+                    if index != current {return .waiting}
+                    if isSoftwareRow && !softwareOK && !running {return m.discoveryComplete ? .failed:.waiting}
+                    if isContainerRow && !running {return .waiting}
+                    if failure {return .failed}
+                    return running ? .running : .waiting
+                }()
                 let reason=m.preparationFailureText.isEmpty ? m.progress:m.preparationFailureText
-                return .init(id:row.0,title:row.1,detail:state == .running && !m.progress.isEmpty ? m.progress : state == .failed && !isSoftwareRow && !reason.isEmpty ? reason : row.2,state:state)
+                let detail:String = {
+                    if isContainerRow && state == .running && !m.strictBuildProgress.isEmpty {return m.strictBuildProgress}
+                    if state == .running && !m.progress.isEmpty {return m.progress}
+                    if state == .failed && !isSoftwareRow && !isContainerRow && !reason.isEmpty {return reason}
+                    return row.2
+                }()
+                return .init(id:row.0,title:row.1,detail:detail,state:state)
             }
         }
         let stopped=items.first{$0.state == .failed}
-        let (title,lead)=firstSetupHeading(finished:finished,running:running,stopped:stopped)
+        let (title,lead)=firstSetupHeading(finished:finished,baseReady:baseReady,running:running,stopped:stopped)
         let hasTransit = m.connectionDraft.transit != nil
         return VStack(alignment:.leading,spacing:18) {
             firstSetupTitle(title,lead)
@@ -661,19 +717,68 @@ extension MainView {
                     if !finished {Button(m.configured ? "换节点":"修改节点"){m.showJourneyStep(1)}.buttonStyle(.plain).foregroundStyle(Color.careAccent).font(.callout).disabled(running)}
                 }
             }
-            CareChecklist(items:items,activeProgress:m.pluginInstallFraction) {item in
+            CareChecklist(items:items,activeProgress:m.strictBuildFraction ?? m.pluginInstallFraction) {item in
                 if item.id=="software" && !softwareOK {
                     firstSetupSoftwareAccessory
+                } else if item.id=="container" && !baseReady {
+                    firstSetupContainerAccessory(finished:finished,running:running)
                 } else if let record {
-                    setupRunFix(record,item)
+                    if (item.id=="vzPrepare" || item.id=="strictPrepare") && item.state == .running && !m.strictBuildProgress.isEmpty {
+                        CareDownloadProgressBar(title:m.strictBuildProgress,fraction:m.strictBuildFraction,active:m.busy)
+                            .padding(.top,4)
+                    } else {
+                        setupRunFix(record,item)
+                    }
                 } else if item.state == .failed {
                     SetupErrorDetailToggle(excerpt:m.lastErrorExcerpt,busy:m.busy,onExport:{m.export()})
                 }
             }
-            FirstSetupContainerCard(finished:finished).environmentObject(m)
-            firstSetupAction(finished:finished,running:running,softwareOK:softwareOK).careAnimation(CareMotion.gentle,value:running)
+            firstSetupAction(finished:finished,baseReady:baseReady,running:running,softwareOK:softwareOK).careAnimation(CareMotion.gentle,value:running)
             firstSetupAdvancedDrawer(running:running)
+        }.onAppear {
+            if m.isContainerBackend && m.strictStatus == nil {m.refreshStrictStatusInBackground(force:true)}
+            if finished && m.currentAccountStatus == nil {m.refreshAccountInBackground(force:true)}
         }
+    }
+    /// Inline controls inside the unified "全机隔离底座" checklist row for slow-network local imports,
+    /// legacy runtime handoff, or finishing missing container prep after protection started.
+    @ViewBuilder func firstSetupContainerAccessory(finished:Bool,running:Bool)->some View {
+        let s=m.strictStatus
+        let vz=s?.vz ?? .empty
+        let boundLegacy = s.map{!$0.available && !$0.context.isEmpty && $0.context != "embedded-vz"} ?? false
+        VStack(alignment:.leading,spacing:8) {
+            if !m.strictBuildProgress.isEmpty && running {
+                CareDownloadProgressBar(title:m.strictBuildProgress,fraction:m.strictBuildFraction,active:m.busy)
+            } else if s == nil {
+                HStack(spacing:8) {
+                    if m.strictChecking {CareSpinner(color:.careAccent,lineWidth:1.6).frame(width:12,height:12)}
+                    Button("重新检查底座"){m.refreshStrictStatusInBackground(force:true)}.buttonStyle(.careQuietSmall).disabled(m.busy || m.strictChecking)
+                }
+            } else if m.legacyBoundWithUnverifiedSessions {
+                Button("重新检查"){m.refreshStrictStatusInBackground(force:true)}.buttonStyle(.carePrimarySmall).disabled(m.busy || m.strictChecking)
+            } else if boundLegacy && vz.supported && vz.migrationReady {
+                Button("一键切换到内置虚拟机…"){m.migrateEnvToEmbeddedVZ()}.buttonStyle(.carePrimarySmall).disabled(m.busy)
+            } else {
+                CareFlow(spacing:8) {
+                    if finished {
+                        if m.strictNeedsVZStep {
+                            Button(vz.needsRebuild ? "更新内置虚拟机…":"准备内置虚拟机…"){m.prepareEmbeddedVZ()}.buttonStyle(.carePrimarySmall).disabled(m.busy)
+                        } else if m.strictNeedsImageStep {
+                            Button(s?.imageReady == true ? "下载 Linux 版 Claude…":"准备镜像与程序…"){m.prepareStrictImage()}.buttonStyle(.carePrimarySmall).disabled(m.busy)
+                        }
+                    }
+                    if vz.supported && vz.available && m.strictNeedsVZStep {
+                        Button("网速慢？导入本地镜像…"){m.importEmbeddedVZImage()}.buttonStyle(.plain).font(.caption).foregroundStyle(Color.careAccent).disabled(m.busy)
+                    }
+                    if s?.available == true && s?.claudeBinaryReady != true {
+                        Button("网速慢？从文件导入 Claude…"){m.importContainerClaude()}.buttonStyle(.plain).font(.caption).foregroundStyle(Color.careAccent).disabled(m.busy)
+                    }
+                    if !finished && !(vz.supported && vz.available) && s?.available != true {
+                        Button("重新检查"){m.refreshStrictStatusInBackground(force:true)}.buttonStyle(.careQuietSmall).disabled(m.busy || m.strictChecking)
+                    }
+                }
+            }
+        }.padding(.top,2)
     }
     /// Inline fixes fused into the "需要的软件" checklist row when software or plugin is missing.
     var firstSetupSoftwareAccessory:some View {
@@ -735,11 +840,27 @@ extension MainView {
             }
         }.id("setup-advanced-drawer").disabled(running)
     }
-    func firstSetupHeading(finished:Bool,running:Bool,stopped:CareChecklistItem?)->(String,String) {
-        if finished {return m.journeyIsFirst ? ("设置完成，保护已启动","实际出口已检查。以后在工作台选项目，点 VSCode 或终端就能开始。"):("保护已重新启动","实际出口已检查。可以回工作台继续打开项目。")}
+    func firstSetupHeading(finished:Bool,baseReady:Bool,running:Bool,stopped:CareChecklistItem?)->(String,String) {
+        if finished && !baseReady {
+            return ("保护已启动，还差准备隔离底座","实际出口已检查通过。补齐上方的内置 Apple 虚拟机与 Linux 版 Claude 后，就能在隔离容器里登录和使用。")
+        }
+        if finished {
+            if !m.isAccountLoggedIn && (m.journeyIsFirst || m.isAccountSignedOut) {
+                return ("保护已启动，最后一步：登录 Claude",m.isContainerBackend ? "实际出口已检查通过。在隔离容器里登录一次，终端、Orca、Cindy 和专用 VSCode 共用这份登录；授权页只在本环境的专用 Firefox 打开。":"实际出口已检查通过。登录一次后，终端和专用 VSCode 共用这份登录；授权页只在本环境的专用 Firefox 打开。")
+            }
+            if m.isAccountLoggedIn {
+                return ("一切就绪，可以开始使用了","保护运行中，当前账号：\(m.accountDisplay)。选择你习惯的入口，或回到工作台管理项目。")
+            }
+            return ("保护已重新启动","实际出口已检查。可以回工作台继续打开项目或接入 Orca / 网页版。")
+        }
         if running {return ("正在完成设置","每一步完成后自动继续。专用 VSCode 或 Firefox 没退出、或出错时会停下，不会替你关闭窗口。")}
         if let stopped {return ("停在："+stopped.title,"已完成的步骤会保留。处理下面标出的问题后，从这一步继续。")}
-        if m.journeyIsFirst {return ("准备好了，一次完成","点一次开始并确认，CC Care 依次完成下面几件事。不修改 Clash 订阅、TUN 或 Mac 的网络设置。")}
+        if m.journeyIsFirst {
+            if m.isContainerBackend && m.firstSetupNeedsContainerBase {
+                return ("准备好了，一键完成","点一次开始，CC Care 依次准备全机隔离底座、保存节点并启动保护。不修改日常 Clash、TUN 或 Mac 网络设置。")
+            }
+            return ("准备好了，一次完成","点一次开始，CC Care 依次完成下面几件事。不修改 Clash 订阅、TUN 或 Mac 的网络设置。")
+        }
         if m.backgroundNeedsUpdate && m.journeyStage=="prepare" {return ("CC Care 已更新，重新启动保护","保护还在用旧程序。确认一次，CC Care 依次重新准备、写入并启动；节点、账号和设备身份保留。")}
         return (m.journeyTitle,m.journeyDetail)
     }
@@ -747,13 +868,37 @@ extension MainView {
         let exit=m.node.isEmpty ? "尚未选择节点":m.node+(m.country.isEmpty ? "":" · "+m.country.uppercased())
         return ["本机"]+(m.connectionDraft.transit.map{[$0.name]} ?? [])+[exit,"Claude"]
     }
-    @ViewBuilder func firstSetupAction(finished:Bool,running:Bool,softwareOK:Bool)->some View {
-        if finished {
+    @ViewBuilder func firstSetupAction(finished:Bool,baseReady:Bool,running:Bool,softwareOK:Bool)->some View {
+        if finished && !baseReady {
             HStack(spacing:10) {
-                Button{m.revealSetupAdvanced=false;navigate(.work)}label:{HStack(spacing:6){Text("回工作台打开项目");Image(systemName:"arrow.right").font(.callout.weight(.semibold))}}.buttonStyle(.carePrimaryLarge)
-                if m.journeyIsFirst || m.visibleSetupRun?.finished != true {Button("登录 Claude 账号"){m.openAccountManagement()}.buttonStyle(.careQuietLarge)}
+                if m.strictNeedsVZStep {
+                    Button(m.strictStatus?.vz.needsRebuild == true ? "更新内置虚拟机…":"准备内置虚拟机…"){m.prepareEmbeddedVZ()}.buttonStyle(.carePrimaryLarge)
+                } else if m.strictNeedsImageStep {
+                    Button(m.strictStatus?.imageReady == true ? "下载 Linux 版 Claude…":"准备镜像与程序…"){m.prepareStrictImage()}.buttonStyle(.carePrimaryLarge)
+                }
+                Button("先回工作台"){m.revealSetupAdvanced=false;navigate(.work)}.buttonStyle(.careQuietLarge)
                 Spacer(minLength:0)
             }.disabled(m.busy).transition(.opacity.combined(with:.offset(y:6)))
+        } else if finished {
+            if !m.isAccountLoggedIn && (m.journeyIsFirst || m.isAccountSignedOut) {
+                HStack(spacing:10) {
+                    Button{m.requestAccountLoginTerminal()}label:{Label("登录 Claude…",systemImage:"terminal")}.buttonStyle(.carePrimaryLarge)
+                    Button("稍后进入工作台"){m.revealSetupAdvanced=false;navigate(.work)}.buttonStyle(.careQuietLarge)
+                    Button("刷新登录状态"){m.inspectAccount()}.buttonStyle(.plain).font(.callout).foregroundStyle(Color.careAccent)
+                    Spacer(minLength:0)
+                }.disabled(m.busy).transition(.opacity.combined(with:.offset(y:6)))
+            } else {
+                HStack(spacing:10) {
+                    Button{m.revealSetupAdvanced=false;navigate(.work)}label:{HStack(spacing:6){Text("进入工作台");Image(systemName:"arrow.right").font(.callout.weight(.semibold))}}.buttonStyle(.carePrimaryLarge)
+                    if m.isContainerBackend && !m.currentEnvironmentArchived {
+                        Button{m.openOrcaSetup()}label:{Label("接入 Orca…",systemImage:"arrow.up.forward.app")}.buttonStyle(.careQuietLarge)
+                    }
+                    if m.browserWebCanLaunch {
+                        Button{m.openClaudeWeb()}label:{Label("Claude 网页版",systemImage:"globe")}.buttonStyle(.careQuietLarge)
+                    }
+                    Spacer(minLength:0)
+                }.disabled(m.busy).transition(.opacity.combined(with:.offset(y:6)))
+            }
         } else if running {
             setupRunControls
         } else if m.visibleSetupRun?.failed != nil {
@@ -763,8 +908,9 @@ extension MainView {
             // Software fixes are already fused inside Row 1 of CareChecklist above.
             EmptyView()
         } else if m.needsPrivateConnectionConfirmation {
+            let waitingContainerCheck = !m.configured && m.isContainerBackend && m.strictStatus == nil && m.strictChecking
             VStack(alignment:.leading,spacing:12) {
-                if m.endpointDNSRequired {EndpointDNSConsent().environmentObject(m)}
+                if m.endpointDNSRequired && !m.endpointDNSReady {EndpointDNSConsent().environmentObject(m)}
                 if !m.privateNodeReady {
                     ForEach(m.privateConnectionBlockers,id:\.self){panelNote($0,tone:.orange)}
                     HStack {Spacer();Button("返回修改节点"){m.showJourneyStep(1)}.buttonStyle(.carePrimaryLarge)}
@@ -779,10 +925,17 @@ extension MainView {
                         }
                     }
                     HStack(spacing:14) {
-                        Text(!m.endpointDNSReady ? "请先勾选上方的域名解析确认。":"开始前会请你确认一次。").font(.callout).foregroundStyle(!m.endpointDNSReady ? CareTone.attention.color:.secondary)
+                        let helperText:String = {
+                            if !m.endpointDNSReady {return "请先勾选上方的域名解析确认。"}
+                            if waitingContainerCheck {return "正在检查本机隔离底座状态…"}
+                            if m.configured {return "开始前会请你确认一次。"}
+                            if m.isContainerBackend && m.firstSetupNeedsContainerBase {return "全机首次下载约 430 MB（内置虚拟机 + Linux 版 Claude），可随时停止；不改日常 Clash。"}
+                            return "依次保存连接、配置专用 Firefox 并启动保护；不改日常 Clash。"
+                        }()
+                        Text(helperText).font(.callout).foregroundStyle(!m.endpointDNSReady ? CareTone.attention.color:.secondary).fixedSize(horizontal:false,vertical:true)
                         Spacer(minLength:8)
                         if m.hasConfigurationDraft {Button("放弃修改"){m.discardConfigurationChanges()}.buttonStyle(.careQuietLarge)}
-                        Button{startSaveAndRestart()}label:{Text(m.configured ? "保存并重新启动…":"开始设置")}.buttonStyle(.carePrimaryLarge).disabled(!m.endpointDNSReady)
+                        Button{startSaveAndRestart()}label:{Text(m.configured ? "保存并重新启动…":(waitingContainerCheck ? "正在检查底座…":m.firstSetupNeedsContainerBase ? "一键准备并启动":"开始设置并启动"))}.buttonStyle(.carePrimaryLarge).disabled(!m.endpointDNSReady || waitingContainerCheck)
                     }
                 }
             }.disabled(m.busy)
@@ -817,20 +970,30 @@ extension MainView {
 // MARK: One confirmed run, as a checklist
 
 extension MainView {
-    /// Starts the save-and-restart run; without a current preview it reads one first, then asks once.
+    /// Starts the save-and-restart run. Brand-new first setup runs directly as one unified track
+    /// (the checklist page itself is the transparent preview); modifying an existing environment asks once.
     func startSaveAndRestart() {
         guard !m.busy,m.privateNodeReady,m.endpointDNSReady else{return}
-        if m.privatePlanIsCurrent {m.request(["desktop-save-restart"])}
-        else {setupStartPending=true;m.previewPrivateConnection()}
+        if m.privatePlanIsCurrent {
+            if !m.configured {m.saveAndRestart(includeContainerBase:true)}
+            else {m.request(["desktop-save-restart"])}
+        } else {
+            setupStartPending=true;m.previewPrivateConnection()
+        }
     }
-    /// Called when a command ends: a preview read for “保存并重新启动…” then asks for the one confirmation.
+    /// Called when a command ends: a preview read for “保存并重新启动…” or first setup then starts.
     func continueSaveAndRestart() {
         guard !m.busy,setupStartPending else{return}
         setupStartPending=false
-        if !m.failed,m.privatePlanIsCurrent {m.request(["desktop-save-restart"])}
+        if !m.failed,m.privatePlanIsCurrent {
+            if !m.configured {m.saveAndRestart(includeContainerBase:true)}
+            else {m.request(["desktop-save-restart"])}
+        }
     }
     func setupRunText(_ step:SetupRun)->(String,String) {
         switch step {
+        case .vzPrepare:return ("准备内置 Apple 虚拟机","下载并初始化官方 Debian 13 镜像（约 230 MB，全机共用一次）")
+        case .strictPrepare:return ("准备隔离镜像与 Linux 版 Claude","核对隔离镜像并下载官方 Linux 版 Claude（约 200 MB，SHA-256 校验）")
         case .stop:return ("停止保护","断开这个环境的 Claude 连接；账号、节点和工作资料保留")
         case .save:
             switch m.setupRunSaveKind {
@@ -839,7 +1002,10 @@ extension MainView {
             case .backend:return ("改为隔离容器","之后新打开的终端、Cindy 和 VSCode 面板都进容器")
             case .privateConnection:return ("保存这套连接","节点、出口国家和网卡")
             }
-        case .prepare:return ("准备专用程序","专用 Claude、插件和 Firefox；文件有变化时会停下")
+        case .prepare:
+            return m.isContainerBackend
+                ? ("准备浏览器与保护","专用 Firefox 与隔离容器启动器；文件有变化时会停下")
+                : ("准备专用程序","专用 Claude、插件和 Firefox；文件有变化时会停下")
         case .deploy:return ("写入后台设置","启动器和后台保护的设置")
         case .start:return ("启动保护并检查连接","检查实际出口是否和选的一致")
         }
@@ -851,7 +1017,11 @@ extension MainView {
         return record.steps.enumerated().map {index,step in
             let state:CareStepState=record.finished ? .done:at.map{index<$0 ? .done:index==$0 ? (m.setupRun != nil ? .running:.failed):.waiting} ?? .waiting
             let text=setupRunText(step)
-            return .init(id:"\(step)",title:text.0,detail:state == .running && !m.progress.isEmpty ? m.progress:state == .failed && !reason.isEmpty ? reason:text.1,state:state)
+            let runningDetail:String = {
+                if (step == .vzPrepare || step == .strictPrepare),!m.strictBuildProgress.isEmpty {return m.strictBuildProgress}
+                return !m.progress.isEmpty ? m.progress:text.1
+            }()
+            return .init(id:"\(step)",title:text.0,detail:state == .running ? runningDetail:state == .failed && !reason.isEmpty ? reason:text.1,state:state)
         }
     }
     var setupRunHeadline:String {
@@ -868,6 +1038,12 @@ extension MainView {
             VStack(alignment:.leading,spacing:8) {
                 CareFlow(spacing:8) {
                     switch step {
+                    case .vzPrepare:
+                        Button("重试准备"){startSaveAndRestart()}.buttonStyle(.carePrimary)
+                        Button("导入本地镜像…"){m.importEmbeddedVZImage()}.buttonStyle(.careQuiet)
+                    case .strictPrepare:
+                        Button("重试准备"){startSaveAndRestart()}.buttonStyle(.carePrimary)
+                        Button("从文件导入 Claude…"){m.importContainerClaude()}.buttonStyle(.careQuiet)
                     case .start:
                         switch kind {
                         case .certificate:

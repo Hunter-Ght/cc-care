@@ -43,6 +43,8 @@ struct ClaudeNodeSelection:View {
     @State private var pendingDeleteManualNode:ManualStaticProxy?=nil
     @State private var otherCountry=false
     @State private var transitHover=false
+    @State private var sortByLatency=false
+    @State private var showInterfacePicker=false
     private let countries=[("US","美国"),("JP","日本"),("TW","台湾"),("SG","新加坡"),("HK","香港"),("CA","加拿大"),("GB","英国"),("DE","德国"),("KR","韩国"),("AU","澳大利亚")]
 
     var body:some View {
@@ -151,6 +153,15 @@ struct ClaudeNodeSelection:View {
 
     // MARK: Picker
 
+    private var showsEmptyOnboarding:Bool {
+        subscriptions.isEmpty && manualNodes.isEmpty && m.node.isEmpty && browse[slot] == nil
+            && m.cachedClientSources(.party,slot:slot).isEmpty && m.cachedClientSources(.verge,slot:slot).isEmpty
+            && importedFileLabel == nil
+    }
+    private func hasProbeResults(for file:String?,in list:[PrivateNodeChoice])->Bool {
+        guard let file,!file.isEmpty else {return false}
+        return list.contains{m.nodeProbeResult(source:file,name:$0.name) != nil}
+    }
     private var picker:some View {
         VStack(spacing:0) {
             HStack(alignment:.center,spacing:10) {
@@ -158,6 +169,20 @@ struct ClaudeNodeSelection:View {
                 Text(slot == .exit ? "网站看到的是这个节点的 IP":"支持 TCP 及 Hysteria2／TUIC；断线时不会自动换出口").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength:8)
                 if let ref=browse[slot],let f=sourceFile(ref),!f.isEmpty,!nodes(ref).isEmpty {
+                    let list=nodes(ref)
+                    if hasProbeResults(for:f,in:list) {
+                        Button {
+                            withAnimation(CareMotion.quick){sortByLatency.toggle()}
+                        } label: {
+                            HStack(spacing:4) {
+                                Image(systemName:"arrow.up.arrow.down")
+                                Text(sortByLatency ? "已按延迟":"按延迟")
+                            }.font(.caption.weight(sortByLatency ? .semibold:.regular))
+                                .foregroundStyle(sortByLatency ? Color.careAccent:Color.secondary)
+                                .padding(.horizontal,8).padding(.vertical,3.5)
+                                .background(sortByLatency ? Color.careAccent.opacity(0.11):Color.black.opacity(0.045),in:Capsule())
+                        }.buttonStyle(.plain).help("按测速延迟从低到高排序")
+                    }
                     Button {
                         m.probeNodes(source:f,interfaceName:m.connectionDraft.interfaceName)
                     } label: {
@@ -167,17 +192,74 @@ struct ClaudeNodeSelection:View {
                         }.font(.caption)
                     }.controlSize(.small).disabled(m.nodeProbing).help("从选定的物理网卡并发测量当前列表节点的 TCP 延迟与丢包（不走日常 Clash）")
                 }
-                TextField("搜索节点名或协议",text:$query).frame(width:170)
+                if !showsEmptyOnboarding {
+                    TextField("搜索节点名或协议",text:$query).frame(width:170)
+                }
                 Image(systemName:"questionmark.circle").foregroundStyle(.secondary)
                     .help("支持常用 VLESS、现代 VMess、AnyTLS、Trojan、Shadowsocks、Hysteria2、TUIC v5，以及 SOCKS5／HTTP 静态住宅／ISP 代理（可直接粘贴 IP:端口:账号:密码）。域名节点需在预览时确认解析并固定 IPv4；IPv6 和自带链式前置暂不支持。两跳中转支持 TCP 及 Hysteria2／TUIC，最终出口需为 TCP。")
             }.padding(.horizontal,14).padding(.vertical,10)
             Divider()
-            HStack(alignment:.top,spacing:0) {
-                ScrollView {sourceColumn.padding(8)}.frame(width:220).background(Color.primary.opacity(0.02))
-                Divider()
-                nodeColumn.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-            }.frame(height:340)
+            if showsEmptyOnboarding {
+                emptySourceOnboarding
+                    .transition(.opacity)
+            } else {
+                HStack(alignment:.top,spacing:0) {
+                    ScrollView {sourceColumn.padding(8)}.frame(width:220).background(Color.primary.opacity(0.02))
+                    Divider()
+                    nodeColumn.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                }.frame(height:340)
+                    .transition(.opacity)
+            }
         }.clipShape(RoundedRectangle(cornerRadius:12,style:.continuous)).careSurface()
+            .careAnimation(CareMotion.snappy,value:showsEmptyOnboarding)
+    }
+    /// Crisp first-use source picker: two main entry cards (subscription / static ISP proxy)
+    /// plus quiet secondary buttons for Clash and YAML files.
+    private var emptySourceOnboarding:some View {
+        VStack(alignment:.leading,spacing:16) {
+            Text(slot == .exit ? "先添加一份节点来源，再挑一个固定出口":"先添加一份中转节点来源")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack(spacing:12) {
+                onboardingSourceCard(
+                    icon:"link.badge.plus",
+                    title:"粘贴机场订阅链接",
+                    detail:"支持 Clash / 常见代理订阅，自动解析可用节点并支持测速",
+                    accent:true
+                ) {addingSubscription=true}
+                onboardingSourceCard(
+                    icon:"server.rack",
+                    title:"添加静态住宅 / ISP 代理",
+                    detail:"直接粘贴 IP:端口:账号:密码，适合固定纯净住宅 IP",
+                    accent:false
+                ) {addingStaticProxy=true}
+            }
+            HStack(spacing:10) {
+                Text("其他来源：").font(.caption).foregroundStyle(.secondary)
+                Button("从本机 Clash Party 读取"){open(.client(.party));readClient(.party)}.buttonStyle(.careQuietSmall).disabled(m.busy)
+                Button("从本机 Clash Verge 读取"){open(.client(.verge));readClient(.verge)}.buttonStyle(.careQuietSmall).disabled(m.busy)
+                Button("导入节点文件…"){importFile()}.buttonStyle(.careQuietSmall).disabled(m.busy)
+                Spacer(minLength:0)
+            }
+        }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func onboardingSourceCard(icon:String,title:String,detail:String,accent:Bool,action:@escaping()->Void)->some View {
+        Button(action:action) {
+            VStack(alignment:.leading,spacing:8) {
+                HStack(spacing:8) {
+                    Image(systemName:icon).font(.system(size:14,weight:.semibold))
+                        .foregroundStyle(accent ? Color.careAccent:Color.careInk)
+                        .frame(width:28,height:28)
+                        .background((accent ? Color.careAccent:Color.black).opacity(accent ? 0.12:0.055),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                    Spacer(minLength:0)
+                    Image(systemName:"plus").font(.caption.weight(.semibold)).foregroundStyle(accent ? Color.careAccent:.secondary)
+                }
+                Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.careInk)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineSpacing(1.5).fixedSize(horizontal:false,vertical:true)
+            }.padding(14).frame(maxWidth:.infinity,minHeight:104,alignment:.topLeading)
+                .background(accent ? Color.careAccent.opacity(0.045):Color.black.opacity(0.02),in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                .overlay(RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(accent ? Color.careAccent.opacity(0.32):Color.careHairline,lineWidth:1))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).careHoverRow(radius:10).disabled(m.busy)
     }
     private func sectionLabel(_ text:String)->some View {Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal,8).padding(.top,8).padding(.bottom,2)}
     private var subscriptions:[ClaudeSubscription] {m.subscriptionSources.filter{$0.environment==m.env}}
@@ -386,10 +468,22 @@ struct ClaudeNodeSelection:View {
             }
         }
     }
+    private func latencySortKey(_ n:PrivateNodeChoice,file:String?)->(Int,Int) {
+        guard let p=m.nodeProbeResult(source:file,name:n.name) else {return (4,Int.max)}
+        switch p.status {
+        case "ok":return (0,p.medianMs ?? Int.max)
+        case "loss":return (1,p.medianMs ?? Int.max)
+        case "udp-skip":return (2,Int.max)
+        default:return (3,Int.max)
+        }
+    }
     private func nodeList(_ ref:RouteSource)->some View {
         let file=sourceFile(ref)
         let all=nodes(ref)
-        let shown=query.isEmpty ? all:all.filter{$0.name.localizedCaseInsensitiveContains(query) || $0.protocolLabel.localizedCaseInsensitiveContains(query)}
+        let filtered=query.isEmpty ? all:all.filter{$0.name.localizedCaseInsensitiveContains(query) || $0.protocolLabel.localizedCaseInsensitiveContains(query)}
+        let shown: [PrivateNodeChoice] = (sortByLatency && hasProbeResults(for:file,in:all))
+            ? filtered.sorted { latencySortKey($0,file:file) < latencySortKey($1,file:file) }
+            : filtered
         let selected=all.first{isSelected($0,file:file)}
         return VStack(spacing:0) {
             sourceBar(ref)
@@ -488,7 +582,16 @@ struct ClaudeNodeSelection:View {
                     }
                 }
             }.padding(.horizontal,14).padding(.vertical,9).foregroundStyle(reason==nil ? Color.primary:Color.secondary)
-                .background(selected ? Color.careAccent.opacity(0.08):Color.clear).contentShape(Rectangle())
+                .background(selected ? Color.careAccent.opacity(0.08):Color.clear)
+                .overlay(alignment:.leading) {
+                    if selected {
+                        RoundedRectangle(cornerRadius:1.5,style:.continuous)
+                            .fill(Color.careAccent)
+                            .frame(width:3)
+                            .padding(.vertical,5)
+                    }
+                }
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).careHoverRow(selected:selected,radius:0).disabled(reason != nil || m.busy).help(reason ?? n.name)
     }
     private func tag(_ text:String,accent:Bool)->some View {
@@ -574,46 +677,69 @@ struct ClaudeNodeSelection:View {
     // MARK: Settings below the picker
 
     private var exitSettings:some View {
-        VStack(spacing:0) {
-            VStack(alignment:.leading,spacing:7) {
-                HStack(alignment:.firstTextBaseline,spacing:10) {
-                    Text("出口国家").font(.callout).frame(width:100,alignment:.leading)
-                    CareFlow(spacing:6) {
-                        ForEach(countries,id:\.0){code,label in
-                            CareChip(title:label+(countrySuggestion==code ? " ？":""),selected:m.country.uppercased()==code,suggested:countrySuggestion==code){m.country=code;otherCountry=false}
+        let singleAutoAdapter = m.connectionAdapters.count == 1 && !m.connectionDraft.interfaceName.isEmpty && m.connectionAdapters.contains(m.connectionDraft.interfaceName)
+        return Group {
+            if m.node.isEmpty && !m.configured {
+                HStack(spacing:8) {
+                    Image(systemName:"globe.asia.australia").font(.caption).foregroundStyle(.secondary)
+                    Text("选好出口节点后，这里会自动提示出口国家并绑定物理网卡。").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength:0)
+                }.padding(.horizontal,14).padding(.vertical,11)
+                    .careSurface(radius:CareMetrics.sectionRadius)
+                    .transition(.opacity)
+            } else {
+                VStack(spacing:0) {
+                    VStack(alignment:.leading,spacing:7) {
+                        HStack(alignment:.firstTextBaseline,spacing:10) {
+                            Text("出口国家").font(.callout.weight(m.country.isEmpty ? .semibold:.regular)).frame(width:100,alignment:.leading)
+                            CareFlow(spacing:6) {
+                                ForEach(countries,id:\.0){code,label in
+                                    CareChip(title:label+(countrySuggestion==code ? " ？":""),selected:m.country.uppercased()==code,suggested:countrySuggestion==code){m.country=code;otherCountry=false}
+                                }
+                                if customCountry {CareChip(title:m.country.uppercased(),selected:true){}}
+                                if otherCountry {TextField("两位代码",text:$m.country).frame(width:76).help("其他国家或地区：两位代码，例如 FR")}
+                                else {CareChip(title:"其他…"){otherCountry=true}}
+                            }.frame(maxWidth:.infinity,alignment:.leading)
                         }
-                        if customCountry {CareChip(title:m.country.uppercased(),selected:true){}}
-                        if otherCountry {TextField("两位代码",text:$m.country).frame(width:76).help("其他国家或地区：两位代码，例如 FR")}
-                        else {CareChip(title:"其他…"){otherCountry=true}}
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }
-                Text(countryCaption.0).font(.caption).foregroundStyle(countryCaption.1 ? Color.orange:Color.secondary).padding(.leading,110).fixedSize(horizontal:false,vertical:true)
-            }.padding(.horizontal,14).padding(.vertical,10).disabled(m.busy)
-            Divider().padding(.leading,14)
-            settingRow("出口网卡") {
-                if m.connectionAdapters.isEmpty && m.connectionDraft.interfaceName.isEmpty {
-                    Text("还没有读取可用网卡").font(.callout).foregroundStyle(.orange)
-                    Button("读取网卡"){m.connectionReadContext=m.nodeImportContext;m.run(["desktop","private-engine-info"])}.controlSize(.small).disabled(m.busy)
-                } else {
-                    Picker("出口网卡",selection:$m.connectionDraft.interfaceName) {
-                        Text("请选择").tag("")
-                        if !m.connectionDraft.interfaceName.isEmpty && !m.connectionAdapters.contains(m.connectionDraft.interfaceName) {Text(m.connectionDraft.interfaceName+"（待核对）").tag(m.connectionDraft.interfaceName)}
-                        ForEach(m.connectionAdapters,id:\.self){Text($0).tag($0)}
-                    }.labelsHidden().frame(width:170)
-                }
-                Text(m.connectionAdapters.count==1 && !m.connectionDraft.interfaceName.isEmpty ? "只有一个可用接口，已自动选好":"实际出网的 Wi-Fi／以太网").font(.caption).foregroundStyle(.secondary).help("实际出网的 Wi-Fi／以太网；宽带拨号选 ppp 接口，不选 utun；只有一个可用接口时自动填入")
-            }
-            if m.connectionDraft.client=="file" && !m.connectionDraft.file.isEmpty {
-                Divider().padding(.leading,14)
-                if let manual=manualNodes.first(where:{$0.file==m.connectionDraft.file}) {
-                    settingRow("静态代理") {
-                        Text(manual.summaryDetail+(manual.hasAuth==true ? " · 已保存私有凭据":"")).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(countryCaption.0).font(.caption).foregroundStyle(countryCaption.1 ? Color.orange:m.country.isEmpty && !m.node.isEmpty ? Color.careAccent:Color.secondary).padding(.leading,110).fixedSize(horizontal:false,vertical:true)
+                    }.padding(.horizontal,14).padding(.vertical,10)
+                        .background(m.country.isEmpty && !m.node.isEmpty ? Color.careAccent.opacity(0.035):Color.clear)
+                        .disabled(m.busy)
+                    Divider().padding(.leading,14)
+                    settingRow("出口网卡") {
+                        if singleAutoAdapter && !showInterfacePicker {
+                            HStack(spacing:8) {
+                                Image(systemName:"checkmark.circle.fill").font(.caption).foregroundStyle(Color.careAccent)
+                                Text(m.connectionDraft.interfaceName).font(.callout.monospaced().weight(.medium))
+                                Text("已自动绑定唯一物理网卡").font(.caption).foregroundStyle(.secondary)
+                                Button("更改"){withAnimation(CareMotion.quick){showInterfacePicker=true}}.buttonStyle(.plain).font(.caption).foregroundStyle(Color.careAccent).disabled(m.busy)
+                            }
+                        } else if m.connectionAdapters.isEmpty && m.connectionDraft.interfaceName.isEmpty {
+                            Text("还没有读取可用网卡").font(.callout).foregroundStyle(.orange)
+                            Button("读取网卡"){m.connectionReadContext=m.nodeImportContext;m.run(["desktop","private-engine-info"])}.controlSize(.small).disabled(m.busy)
+                        } else {
+                            Picker("出口网卡",selection:$m.connectionDraft.interfaceName) {
+                                Text("请选择").tag("")
+                                if !m.connectionDraft.interfaceName.isEmpty && !m.connectionAdapters.contains(m.connectionDraft.interfaceName) {Text(m.connectionDraft.interfaceName+"（待核对）").tag(m.connectionDraft.interfaceName)}
+                                ForEach(m.connectionAdapters,id:\.self){Text($0).tag($0)}
+                            }.labelsHidden().frame(width:170)
+                            Text(singleAutoAdapter ? "只有一个可用接口，已自动选好":"实际出网的 Wi-Fi／以太网").font(.caption).foregroundStyle(.secondary).help("实际出网的 Wi-Fi／以太网；宽带拨号选 ppp 接口，不选 utun；只有一个可用接口时自动填入")
+                        }
                     }
-                } else {
-                    settingRow("节点文件") {Text(m.clean(m.connectionDraft.file)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)}
-                }
+                    if m.connectionDraft.client=="file" && !m.connectionDraft.file.isEmpty {
+                        Divider().padding(.leading,14)
+                        if let manual=manualNodes.first(where:{$0.file==m.connectionDraft.file}) {
+                            settingRow("静态代理") {
+                                Text(manual.summaryDetail+(manual.hasAuth==true ? " · 已保存私有凭据":"")).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                        } else {
+                            settingRow("节点文件") {Text(m.clean(m.connectionDraft.file)).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)}
+                        }
+                    }
+                }.careSurface(radius:CareMetrics.sectionRadius)
+                    .transition(.opacity.combined(with:.offset(y:-4)))
             }
-        }.careSurface(radius:CareMetrics.sectionRadius)
+        }.careAnimation(CareMotion.snappy,value:m.node.isEmpty)
     }
     // The node name only proposes a country. It becomes the setting when the user clicks it.
     private var countrySuggestion:String? {

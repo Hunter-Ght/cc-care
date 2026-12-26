@@ -247,7 +247,12 @@ struct LocalDataAudit:Decodable {let environment:String;let ownership:AuditOwner
         }
         if args==["desktop-save-restart"] {
             let stop=configured && workbenchCanStop
-            return "确认后依次完成："+((stop ? ["停止保护"]:[])+["保存这套连接","准备专用程序","写入后台设置","启动保护并检查连接"]).joined(separator:" → ")+"。通常一两分钟，出错会停在那一步并说明原因。\n\n"+(stop ? DesktopText.runKeepsClaudeTasks+"\n\n":"")+"账号和设备身份保留；不修改 Clash 订阅、TUN 或 Mac 的网络设置。"
+            let prepareLabel=isContainerBackend ? "准备浏览器与保护":"准备专用程序"
+            return "确认后依次完成："+((stop ? ["停止保护"]:[])+["保存这套连接",prepareLabel,"写入后台设置","启动保护并检查连接"]).joined(separator:" → ")+"。通常一两分钟，出错会停在那一步并说明原因。\n\n"+(stop ? DesktopText.runKeepsClaudeTasks+"\n\n":"")+"账号和设备身份保留；不修改 Clash 订阅、TUN 或 Mac 的网络设置。"
+        }
+        if args.first=="desktop-switch-stop-all" {
+            let target=args.count>1 ? environmentTitle(args[1]):configurationTitle
+            return "将按安全顺序停止旧环境的隔离容器、专用 Firefox 和后台保护，再自动切换到“\(target)”。两边的账号、对话记录和节点都完整保留。"
         }
         if args.prefix(2)==["desktop","storage-apply"],let p=storagePreview,args.last==p.id {return (p.mode=="stable" ? "进一步精简：放弃 \(p.retiredHistoryCount ?? 0) 条旧回退对应的恢复能力。":"")+"将永久清理预览中的 \(p.items.count) 项内容，不再创建副本。所选资料备份删除后不能恢复；正在使用的程序、账号、聊天和设备身份保留。执行时会再次核对文件和使用关系。"}
         if args.first=="browser-protection-recheck",let name=args.last {

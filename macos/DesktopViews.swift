@@ -28,6 +28,7 @@ struct MainView: View {
     @State private var refreshSpinCount=0
     @State var launchingProject:(path:String,mode:String)? = nil
     @State var vscodeFixProject:String? = nil
+    @State var cindyPopover=false
     @Namespace var tabInk
     @Namespace var sidebarNS
     @State var setupStartPending=false
@@ -162,7 +163,7 @@ struct MainView: View {
                 }
                 .careHoverRow(selected:selected,radius:9)
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).allowsHitTesting(!m.busy).accessibilityAddTraits(selected ? [.isSelected]:[]).help("查看这个环境的设置，不会停止或切换正在运行的专用窗口。")
+        }.buttonStyle(.plain).allowsHitTesting(!m.busy).accessibilityAddTraits(selected ? [.isSelected]:[]).help(m.busy ? "当前操作进行中，完成后可切换环境；可自由浏览当前环境的其他标签页或设置与帮助。":"查看这个环境的设置，不会停止或切换正在运行的专用窗口。")
             .contextMenu {
                 Button("修改名称…"){renameEnvironmentID=item.environment;renameEnvironmentLabel=item.label;showEnvironmentRename=true}.disabled(m.busy)
                 if item.running && item.serviceLoaded {
@@ -201,6 +202,7 @@ struct MainView: View {
                         Button("收起"){dismissedErrorText=topErrorBannerText;m.resultSummary=""}.buttonStyle(.careQuiet)
                     }
                 }
+                activeRunReturnBanner
                 if currentSection != .work && !isGlobalPage {environmentViewingBanner}
                 environmentSwitchCard
                 originReturnRow
@@ -264,6 +266,7 @@ struct MainView: View {
         else if args == ["desktop-save-restart"] {m.saveAndRestart()}
         else if args == ["desktop-transit-refresh"] {m.startTransitRefreshFlow()}
         else if args == ["desktop-dev-accel-save"] {m.startDevAccelerationSave()}
+        else if args.first == "desktop-switch-stop-all" {m.startEnvironmentSwitchStopAll()}
         else {m.run(args)}
     }
     @ViewBuilder var structuredConfirmSheet:some View {
@@ -359,18 +362,35 @@ struct MainView: View {
                     onCancel:{m.pending=nil},
                     onConfirm:{let current=args;m.pending=nil;executePending(current)}
                 )
+            } else if args.first=="desktop-switch-stop-all" {
+                let target = args.count>1 ? m.environmentTitle(args[1]):m.configurationTitle
+                CareConfirmSheet(
+                    icon:"arrow.left.arrow.right.circle.fill",
+                    tone:.active,
+                    title:m.confirmationTitle(args),
+                    lead:"将按安全顺序停止旧环境的隔离容器、专用 Firefox 与后台保护，完成后自动切换到“\(target)”。",
+                    steps:m.environmentSwitchStopStepLabels,
+                    preserved:["两边环境的账号与历史对话","各自的出口节点与设备身份","日常 Clash 与 Mac 网络"],
+                    cautionTitle:"切换前请留意",
+                    cautionBody:"不会替你强行关闭 VSCode 或终端窗口；请确认专用 Firefox 中没有未保存的网页表单。",
+                    confirmLabel:m.confirmationAction(args),
+                    onCancel:{m.pending=nil},
+                    onConfirm:{let current=args;m.pending=nil;executePending(current)}
+                )
             } else {
                 let isSaveRestart = args == ["desktop-save-restart"]
                 let isUpdate = args == ["desktop-update"]
                 let isTransitRefresh = args == ["desktop-transit-refresh"]
                 let isDevAccel = args == ["desktop-dev-accel-save"]
                 let willStop = (isSaveRestart || isTransitRefresh || isDevAccel) ? (m.configured && m.workbenchCanStop) : m.workbenchCanStop
+                let prepareStepLabel = m.isContainerBackend ? "准备浏览器与保护（专用 Firefox 与隔离容器启动器）":"准备专用程序（Claude、插件与 Firefox）"
+                let reprepareStepLabel = m.isContainerBackend ? "重新准备浏览器与保护（同步新配置校验）":"重新准备专用程序（同步新配置校验）"
                 let steps:[String] = {
                     let prefix = willStop ? ["停止当前保护"]:[]
-                    if isSaveRestart {return prefix + ["保存这套连接设置","准备专用程序（Claude、插件与 Firefox）","写入后台保护设置","启动保护并检查实际出口"]}
-                    if isTransitRefresh {return prefix + ["从物理网卡查询并固定同名中转入口的公网 IPv4","重新准备专用程序（同步新配置校验）","写入后台保护设置","启动保护并核验最终出口 IP 与国家"]}
-                    if isDevAccel {return prefix + ["保存开发下载加速白名单","重新准备专用程序（同步新配置校验）","写入后台保护设置","启动保护并核验最终出口"]}
-                    return prefix + ["准备专用程序（Claude、插件与 Firefox）","写入后台保护设置","启动保护并检查实际出口"]
+                    if isSaveRestart {return prefix + ["保存这套连接设置",prepareStepLabel,"写入后台保护设置","启动保护并检查实际出口"]}
+                    if isTransitRefresh {return prefix + ["从物理网卡查询并固定同名中转入口的公网 IPv4",reprepareStepLabel,"写入后台保护设置","启动保护并核验最终出口 IP 与国家"]}
+                    if isDevAccel {return prefix + ["保存开发下载加速白名单",reprepareStepLabel,"写入后台保护设置","启动保护并核验最终出口"]}
+                    return prefix + [prepareStepLabel,"写入后台保护设置","启动保护并检查实际出口"]
                 }()
                 let lead:String = {
                     if isUpdate {return "CC Care 更新后，“\(m.configurationTitle)”的后台保护还在用旧程序。确认一次自动完成，通常约一两分钟，出错会停在那一步并说明原因。"}
@@ -455,6 +475,28 @@ struct MainView: View {
             }
         }.padding(.horizontal,28).padding(.top,26).padding(.bottom,10)
     }
+    @ViewBuilder var activeRunReturnBanner:some View {
+        let hasSetupRun = m.setupRun != nil
+        let hasStrictBuild = m.busy && !m.strictBuildProgress.isEmpty
+        let onSetupPage = m.page == "设置向导"
+        let onWorkbenchRun = currentSection == .work && !isGlobalPage && m.visibleSetupRun != nil
+        let onStrictSoftwarePage = currentSection == .settings && settingsTab == "严格模式"
+        if (hasSetupRun && !onSetupPage && !onWorkbenchRun) || (hasStrictBuild && !hasSetupRun && !onStrictSoftwarePage && !onSetupPage) {
+            let label = !m.strictBuildProgress.isEmpty ? m.strictBuildProgress : (m.setupRun.map{setupRunText($0).0} ?? m.progress)
+            let pct = (m.strictBuildFraction ?? m.pluginInstallFraction).map{" · \(Int(($0*100).rounded()))%"} ?? ""
+            HStack(spacing:10) {
+                CareSpinner(color:.careAccent,lineWidth:1.8).frame(width:13,height:13)
+                Text(label + pct).font(.callout.weight(.medium)).foregroundStyle(Color.careInk).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength:8)
+                Button("回到进度") {
+                    if hasSetupRun {m.page="设置向导"} else {jump(.settings,tab:"严格模式")}
+                }.buttonStyle(.carePrimarySmall)
+            }.padding(.horizontal,14).padding(.vertical,10)
+                .background(Color.careAccent.opacity(0.07),in:RoundedRectangle(cornerRadius:CareMetrics.sectionRadius,style:.continuous))
+                .overlay(RoundedRectangle(cornerRadius:CareMetrics.sectionRadius,style:.continuous).strokeBorder(Color.careAccent.opacity(0.22),lineWidth:1))
+                .transition(.opacity.combined(with:.offset(y:-4)))
+        }
+    }
     @ViewBuilder var environmentViewingBanner:some View {
         if !m.otherRunningEnvironments.isEmpty && m.requestedEnvironment.isEmpty {
             CareBanner(title:"正在查看“"+m.configurationTitle+"”，还没有切换运行环境。",detail:m.otherRunningEnvironments.map(\.label).joined(separator:"、")+(m.catalogIsFresh ? "仍有保护或专用窗口在运行。可以查看设置；切换前会重新检查。":"上次记录显示有保护或专用窗口在运行；正在刷新状态。"),tone:.active) {
@@ -513,10 +555,18 @@ struct MainView: View {
                 } else {CareText("点右上角“检查本机软件”，看看这台 Mac 已经装了哪些。只读取安装位置，不修改任何东西。")}
                 CareDivider()
                 CareMore("手动选择软件位置") {
-                    manualPath("VSCode（code）",\.code)
-                    manualPath("Claude 插件文件夹",\.extensionPath,directory:true)
-                    manualPath("Claude 程序",\.binary)
-                    manualPath("Firefox 程序",\.firefox,app:true)
+                    if m.isContainerBackend {
+                        manualPath("Firefox 程序（登录与网页版）",\.firefox,app:true)
+                        Divider()
+                        panelNote("纯容器模式下不需要 Mac 版 Claude 程序；仅在使用专用 VSCode 面板时需要下面两项：")
+                        manualPath("VSCode（code，可选）",\.code)
+                        manualPath("Claude 插件文件夹（可选）",\.extensionPath,directory:true)
+                    } else {
+                        manualPath("VSCode（code）",\.code)
+                        manualPath("Claude 插件文件夹",\.extensionPath,directory:true)
+                        manualPath("Claude 程序",\.binary)
+                        manualPath("Firefox 程序",\.firefox,app:true)
+                    }
                     panelNote("插件准备时会检查实际内容，手动选择不能跳过版本检查。")
                 }
             }
@@ -742,12 +792,17 @@ struct MainView: View {
                         }
                     }
                 }
-                note("保存工作后退出列出的 VSCode 或 Claude 命令行；隔离容器、Firefox 和保护可用上面的按钮处理，完成后会自动重新检查。")
+                note(m.canOneClickStopAndSwitch ? "以上旧环境组件均可由 CC Care 按安全顺序依次停止并自动完成切换；两边账号、对话和节点全部保留。":"保存工作后退出列出的 VSCode 或 Claude 命令行；隔离容器、Firefox 和保护可用上面的按钮处理，完成后会自动重新检查。")
                 HStack(spacing:8) {
                     Button("暂不切换"){m.clearEnvironmentSelectionIntent()}.buttonStyle(.careQuiet)
                     Spacer()
-                    if m.configured && (m.environmentSwitchBlockers.isEmpty || m.environmentSwitchBlockers.contains{$0.environment==m.env}) {Button("停止“"+m.configurationTitle+"”的保护…"){m.requestProtectionStop()}.buttonStyle(.careQuiet)}
-                    Button("重新检查并切换"){m.retryEnvironmentSelection()}.buttonStyle(.carePrimary)
+                    if m.canOneClickStopAndSwitch {
+                        Button("重新检查并切换"){m.retryEnvironmentSelection()}.buttonStyle(.careQuiet)
+                        Button("停止旧环境并切换…"){m.request(["desktop-switch-stop-all",m.requestedEnvironment])}.buttonStyle(.carePrimary)
+                    } else {
+                        if m.configured && (m.environmentSwitchBlockers.isEmpty || m.environmentSwitchBlockers.contains{$0.environment==m.env}) {Button("停止“"+m.configurationTitle+"”的保护…"){m.requestProtectionStop()}.buttonStyle(.careQuiet)}
+                        Button("重新检查并切换"){m.retryEnvironmentSelection()}.buttonStyle(.carePrimary)
+                    }
                 }.disabled(m.busy)
             }
         }
@@ -797,11 +852,11 @@ struct MainView: View {
             ("提示证书错误","去证书诊断",{jump(.connection)}),
             ("登录窗口没弹出","去登录帮助",{jump(.claude,tab:"登录与网页版")}),
             ("打不开 VSCode","去检查本机软件",{m.openSetupJourney(revealAdvanced:true);m.showJourneyStep(m.usesPrivateConnection ? 2:0)}),
-            ("换了节点","去更换节点",{m.openChangeFlow()}),
+            ("换了节点","去更换节点",{openRouteEditor(.exit)}),
             ("更新了 Claude 插件","去 Claude Code 版本",{jump(.claude,tab:"程序版本")}),
             ("休眠或换网络后连接暂停","去连接与保护",{jump(.connection)}),
             ("环境显示“待核实”","刷新环境状态",{m.refreshEnvironmentCatalog()}),
-            ("用不了 /usage 或订阅额度","去插件与设备信息保护",{jump(.claude,tab:"插件与设备保护")}),
+            ("用不了 /usage 或订阅额度","去账号与登录",{jump(.claude,tab:"账号与登录")}),
             ("出口 IP 经常变化","去连接与保护",{jump(.connection)}),
             ("隔离容器打不开","去运行环境",{jump(.claude,tab:"运行环境")}),
             ("日常上网断了","去断网排查",{jump(.settings,tab:"Clash 排查")}),

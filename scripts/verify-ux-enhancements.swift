@@ -150,6 +150,91 @@ private final class UXMemoryDefaults:UserDefaults,@unchecked Sendable {
         fresh.selectConnectionMethod(shared:false)
         precondition(fresh.journeyInspection == 1)
 
+        // 10. Single-track first-setup pipeline (vzPrepare -> strictPrepare -> save -> prepare -> deploy -> start)
+        var pipeCalls:[[String]]=[]
+        let pipe=Controller(defaults:UXMemoryDefaults(),commandSink:{pipeCalls.append($0)})
+        pipe.claudeBackend="container";pipe.configured=false;precondition(pipe.usesPrivateConnection)
+        pipe.connectionDraft.file="/fixture/sub.yaml";pipe.connectionDraft.hash=String(repeating:"b",count:64);pipe.connectionDraft.interfaceName="en0"
+        pipe.connectionNodes=[domainExit]
+        pipe.selectConnectionNode("US-Domain");pipe.country="US";pipe.acknowledgeEndpointDNS=true
+        let planJSON=#"{"id":"plan-1","environment":"work","node":"US-Domain","country":"US","interfaceName":"en0","changes":["write"],"expiresAt":9999999999999}"#
+        pipe.privateConnectionPlanInputs=pipe.privateConnectionInputs
+        pipe.privateConnectionPlan=try JSONDecoder().decode(PrivateConnectionPlan.self,from:Data(planJSON.utf8))
+        // Container base not ready yet (VZ not prepared, image & Linux Claude missing)
+        let vzUnready=StrictStatus([
+            "available":false,"imageReady":false,"claudeBinaryReady":false,"backend":"container","context":"",
+            "vz":["supported":true,"available":true,"prepared":false,"needsRebuild":false,"running":false,"baseImageReady":false,"hasPreviousBackup":false,"migrationReady":false]
+        ])!
+        pipe.strictStatus=vzUnready
+        precondition(pipe.strictNeedsVZStep && pipe.strictNeedsImageStep && pipe.firstSetupNeedsContainerBase && !pipe.containerBaseFullyReady)
+        pipe.saveAndRestart(includeContainerBase:true)
+        precondition(pipe.setupRun == .vzPrepare)
+        precondition(pipe.visibleSetupRun?.steps == [.vzPrepare,.strictPrepare,.save,.prepare,.deploy,.start])
+        precondition(pipeCalls.last == ["desktop","vz-prepare"])
+        // Simulate VZ prepared, Linux Claude still missing -> advances to .strictPrepare
+        let vzReadyClaudeMissing=StrictStatus([
+            "available":true,"imageReady":true,"claudeBinaryReady":false,"backend":"container","context":"embedded-vz",
+            "vz":["supported":true,"available":true,"prepared":true,"needsRebuild":false,"running":true,"baseImageReady":true,"hasPreviousBackup":false,"migrationReady":true]
+        ])!
+        pipe.strictStatus=vzReadyClaudeMissing
+        pipeCalls=[]
+        pipe.continueSetupRun(after:["desktop","strict-status",pipe.env])
+        precondition(pipe.setupRun == .strictPrepare && pipeCalls.last == ["desktop","strict-prepare",pipe.env])
+        // Simulate Linux Claude ready + preview expired during download -> auto re-preview before save
+        let allReady=StrictStatus([
+            "available":true,"imageReady":true,"claudeBinaryReady":true,"backend":"container","context":"embedded-vz","claudeVersion":"2.1.354",
+            "vz":["supported":true,"available":true,"prepared":true,"needsRebuild":false,"running":true,"baseImageReady":true,"hasPreviousBackup":false,"migrationReady":true]
+        ])!
+        pipe.strictStatus=allReady
+        pipe.privateConnectionPlan=nil
+        pipeCalls=[]
+        pipe.continueSetupRun(after:["desktop","strict-status",pipe.env])
+        precondition(pipe.setupResumeSaveAfterPreview && pipe.setupRun == .save && pipeCalls.last?.prefix(2) == ["desktop","private-engine-plan"])
+        pipe.cancel()
+        precondition(!pipe.setupResumeSaveAfterPreview && pipe.setupRun == nil)
+
+        // When container base is already ready, single-track skips vzPrepare & strictPrepare
+        pipe.strictStatus=allReady
+        pipe.privateConnectionPlanInputs=pipe.privateConnectionInputs
+        pipe.privateConnectionPlan=try JSONDecoder().decode(PrivateConnectionPlan.self,from:Data(planJSON.utf8))
+        pipeCalls=[]
+        pipe.saveAndRestart(includeContainerBase:true)
+        precondition(pipe.setupRun == .save && pipe.visibleSetupRun?.steps == [.save,.prepare,.deploy,.start])
+        precondition(pipeCalls.last == ["desktop","private-engine-apply",pipe.env,"plan-1"])
+        pipe.cancel()
+
+        // 11. Container-mode copy avoids legacy Mac-native wording while preserving native-mode wording
+        precondition(pipe.setupRunSteps.contains("准备浏览器与保护"))
+        precondition(pipe.confirmationText(["desktop-save-restart"]).contains("准备浏览器与保护"))
+        pipe.claudeBackend="native"
+        precondition(pipe.setupRunSteps.contains("准备专用程序"))
+        precondition(pipe.confirmationText(["desktop-save-restart"]).contains("保存这套连接 → 准备专用程序"))
+
+        // 12. Multi-environment one-click stop-and-switch ordering, safety guard & cancellation
+        var swCalls:[[String]]=[]
+        let sw=Controller(defaults:UXMemoryDefaults(),commandSink:{swCalls.append($0)})
+        sw.requestedEnvironment="env-b"
+        let bGuard=EnvironmentSwitchBlocker(["environment":"env-a","kind":"guard","reason":"后台保护仍在运行"])!
+        let bBrowser=EnvironmentSwitchBlocker(["environment":"env-a","kind":"browser","reason":"专用 Firefox 仍在运行"])!
+        let bStrict=EnvironmentSwitchBlocker(["environment":"env-a","kind":"strict-container","reason":"隔离容器仍在运行"])!
+        let bVSCode=EnvironmentSwitchBlocker(["environment":"env-a","kind":"vscode-host","reason":"专用 VSCode 尚未退出"])!
+        // Mixed with manual blocker (VSCode) -> must refuse one-click auto-stop
+        sw.environmentSwitchBlockers=[bGuard,bStrict,bVSCode]
+        precondition(!sw.canOneClickStopAndSwitch && sw.manualSwitchBlockers.count == 1)
+        // Only auto-stoppable blockers -> ordered strict-stop -> browser-close -> guard stop (deduped)
+        sw.environmentSwitchBlockers=[bGuard,bBrowser,bStrict,bGuard]
+        precondition(sw.canOneClickStopAndSwitch)
+        let stopSeq=sw.buildEnvironmentSwitchStopCommands()
+        precondition(stopSeq == [["desktop","strict-stop","env-a"],["desktop","browser-close","env-a"],["guard","stop","--env","env-a"]])
+        sw.pending=["desktop-switch-stop-all","env-b"];precondition(sw.pendingUsesStructuredSheet);sw.pending=nil
+        sw.startEnvironmentSwitchStopAll()
+        precondition(sw.environmentSwitchBatchActive && swCalls.last == ["desktop","strict-stop","env-a"] && sw.environmentSwitchStopQueue.count == 2)
+        precondition(sw.continueEnvironmentSwitchBatch(after:["desktop","strict-status","work"]) && swCalls.last == ["desktop","browser-close","env-a"])
+        precondition(sw.continueEnvironmentSwitchBatch(after:["desktop","dashboard","work"]) && swCalls.last == ["guard","stop","--env","env-a"])
+        precondition(sw.continueEnvironmentSwitchBatch(after:["desktop","dashboard","work"]) && swCalls.last == ["desktop","environment-switch-check","env-b"] && !sw.environmentSwitchBatchActive)
+        sw.cancel()
+        precondition(sw.environmentSwitchStopQueue.isEmpty && !sw.environmentSwitchBatchActive)
+
         print("verify-ux-enhancements: ok")
     }
 }

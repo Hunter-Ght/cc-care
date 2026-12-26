@@ -35,7 +35,7 @@ enum CarePlace {
         case (.claude,"登录与网页版"):return "登录帮助"
         case (.recovery,"修改记录"):return "修改记录与撤销"
         case (.settings,"程序更新"):return "程序更新"
-        case (.settings,"严格模式"):return "隔离容器软件"
+        case (.settings,"严格模式"):return "内置虚拟机与容器底座"
         case (.settings,"排查问题"):return "排查问题"
         case (.settings,"所有功能"):return "所有功能"
         case (.settings,"Mac 网络"):return "DNS 与 IPv6"
@@ -70,18 +70,18 @@ struct CareDestination:Identifiable {
         .init(title:"打开 Claude 网页版",detail:"授权从原 Claude 会话发起，使用专用 Firefox",keywords:"oauth 浏览器 授权 登录",page:"Claude 与账号",tab:"概览"),
         .init(title:"登录帮助",detail:"登录窗口没弹出、粘贴授权链接、网页检测说明",keywords:"登录 授权 链接 验证码 回调",page:"Claude 与账号",tab:"登录与网页版"),
         .init(title:"Claude Code 版本",detail:"查看、下载和切换专用插件与 CLI 的配套版本，审核官方新版本",keywords:"插件 cli 更新 升级 回退 vsix 下载 审核",page:"Claude 与账号",tab:"程序版本"),
-        .init(title:"插件与设备信息保护",detail:"检查专用插件和 Claude 程序，设置用量查询等请求",keywords:"uuid mac 主机名 遥测 指纹 vscode usage 用量",page:"Claude 与账号",tab:"插件与设备保护"),
+        .init(title:"插件与设备信息保护",detail:"检查专用插件与 Git 安全防护",keywords:"uuid mac 主机名 遥测 指纹 vscode git",page:"Claude 与账号",tab:"插件与设备保护"),
         .init(title:"专用浏览器设置",detail:"Firefox 路径、独立资料、WebRTC 和浏览器检查",keywords:"firefox cookie webrtc doh",page:"Claude 与账号",tab:"浏览器设置"),
         .init(title:"环境外的残留",detail:"检查资料归属，以及普通 Claude、浏览器和桌面版的残留位置",keywords:"公共 目录 残留 账号 归属 清理 钥匙串",page:"环境外的残留",tab:""),
         .init(title:"程序与存储",detail:"扫描已有旧插件、运行快照和各环境备份，预览并清理未使用的内容",keywords:"空间 旧版本 删除 清空 缓存 存储 磁盘",page:"程序与存储",tab:""),
         .init(title:"备份、清理与恢复",detail:"清理本机资料、备份与恢复、导出或导入资料包",keywords:"删除 聊天 缓存 迁移 加密 导出 导入 资料包",page:"资料与备份",tab:""),
         .init(title:"修改记录与撤销",detail:"撤销这个环境写入的修改、处理中断，或停用 CC Care 集成",keywords:"回滚 撤销 中断 恢复 停用 卸载 rollback",page:"资料与备份",tab:"修改记录"),
-        .init(title:"账号与登录",detail:"登录 Claude、重新登录，检查环境的本地账号和凭据来源",keywords:"登录 重新登录 容器登录 login 账号 认证 凭据 keychain credentials Cookie",page:"Claude 与账号",tab:"账号与登录"),
+        .init(title:"账号与登录",detail:"登录 Claude、重新登录，检查本地账号与 /usage 用量请求策略",keywords:"登录 重新登录 容器登录 login 账号 认证 凭据 keychain credentials Cookie usage 用量 429 非必要请求",page:"Claude 与账号",tab:"账号与登录"),
         .init(title:"接入 Orca",detail:"把当前隔离容器环境的专用 Claude 启动器接入 Orca 原生 Chat 与终端，含用量轮询防呆步骤",keywords:"orca 原生 chat 终端 启动器 命令 接入 外部客户端 stream-json",page:"Claude 与账号",tab:"概览"),
         .init(title:"运行环境与设备身份",detail:"Claude 运行在隔离容器还是本机（旧模式）、升级到隔离容器、容器设备身份、隔离自检与容器数据",keywords:"运行位置 隔离容器 容器 旧模式 原生 升级 迁移 主机名 mac 用户名 设备身份 自检 清理 strict",page:"Claude 与账号",tab:"运行环境"),
         .init(title:"项目共享检查",detail:"检查项目里会被多个环境读取的记忆、设置和 MCP 配置",keywords:"项目 共享 上下文 记忆 workspace claude.md mcp",page:"Claude 与账号",tab:"账号与登录"),
         .init(title:"独立环境",detail:"查看、新建、改名、归档或彻底删除独立环境",keywords:"账号 环境 多配置 新建 身份 指纹 隔离",page:"资料与备份",tab:"环境管理"),
-        .init(title:"隔离容器软件",detail:"内置 Apple 虚拟机、隔离容器镜像与 Linux 版 Claude 状态与准备",keywords:"严格模式 cli 容器隔离 容器 docker orbstack 镜像 隔离 沙箱 strict 虚拟机 vz 内存 休眠",page:"设置与帮助",tab:"严格模式"),
+        .init(title:"内置虚拟机与容器底座",detail:"全机共用一次：内置 Apple 虚拟机、内存与休眠、隔离容器镜像与 Linux 版 Claude",keywords:"严格模式 隔离容器软件 cli 容器隔离 容器 docker orbstack 镜像 隔离 沙箱 strict 虚拟机 vz 内存 休眠 底座",page:"设置与帮助",tab:"严格模式"),
         .init(title:"开机自动启动",detail:"登录 macOS 后自动在顶部菜单栏静默运行 CC Care，不影响后台保护",keywords:"开机 自启 自动启动 登录项 菜单栏 launchagent autostart login",page:"设置与帮助",tab:"概览"),
         .init(title:"程序更新",detail:"从 GitHub 公开仓库检查并下载经签名校验的更新",keywords:"更新 升级 新版本 release dmg update",page:"设置与帮助",tab:"程序更新"),
         .init(title:"排查问题",detail:"按症状找到要去的地方，或生成并导出排查报告",keywords:"错误 日志 诊断 修复 报告 证书",page:"设置与帮助",tab:"排查问题")
@@ -215,7 +215,7 @@ extension MainView {
                 CareGroup(title:"通用") {
                     navRow("程序更新",icon:"arrow.down.app",detail:"检查并下载经签名校验的公开版本安装包"){settingsTab="程序更新"}
                     CareDivider()
-                    navRow("隔离容器软件",icon:"shippingbox",value:m.strictStatus.map{$0.available ? ($0.containerReady ? $0.runtimeTitle+" · 已准备":$0.runtimeTitle+" · 未准备好"):"未运行"} ?? "",detail:"内置 Apple 虚拟机、隔离容器镜像与 Linux 版 Claude",warning:m.strictStatus.map{!$0.available || !$0.containerReady} ?? false){settingsTab="严格模式"}
+                    navRow("内置虚拟机与容器底座",icon:"cpu",value:m.strictStatus.map{$0.available ? ($0.containerReady ? $0.runtimeTitle+" · 已准备":$0.runtimeTitle+" · 未准备好"):"未运行"} ?? "",detail:"全机共用一次：Apple 虚拟机、内存与休眠、隔离镜像与 Linux 版 Claude",warning:m.strictStatus.map{!$0.available || !$0.containerReady} ?? false){settingsTab="严格模式"}
                     CareDivider()
                     CareItemRow(
                         icon:"menubar.rectangle",

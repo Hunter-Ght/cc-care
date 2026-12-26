@@ -616,7 +616,10 @@ struct CareStepMark:View {
             CareCheckShape().trim(from:0,to:state == .done ? 1:0)
                 .stroke(.white,style:StrokeStyle(lineWidth:size*0.1,lineCap:.round,lineJoin:.round))
                 .careAnimation(.easeOut(duration:0.28).delay(0.06),value:state)
-        }.frame(width:size,height:size).careAnimation(CareMotion.snappy,value:state).accessibilityHidden(true)
+        }.frame(width:size,height:size)
+            .scaleEffect(state == .done ? 1.0 : state == .running ? 1.0 : 0.96)
+            .careAnimation(CareMotion.snappy,value:state)
+            .accessibilityHidden(true)
     }
 }
 

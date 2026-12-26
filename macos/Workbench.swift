@@ -175,9 +175,21 @@ extension MainView {
                 if m.browserProtectionNeedsRecheck {browserRecoveryCard}
                 LegacyModeBanner().environmentObject(m)
                 workbenchTodos
+                if !m.currentEnvironmentArchived {workbenchClients}
                 workbenchProjects
-                    .onAppear {m.refreshStrictStatusInBackground();m.refreshAppRoutingInBackground();m.refreshTransitHealthInBackground();m.refreshDueSubscriptionsInBackground()}
-                    .onChange(of:m.env){_,_ in m.refreshStrictStatusInBackground(force:true);m.refreshTransitHealthInBackground();m.refreshDueSubscriptionsInBackground()}
+                    .onAppear {
+                        m.refreshStrictStatusInBackground()
+                        if m.isContainerBackend {m.refreshOrcaStatusInBackground()}
+                        m.refreshAppRoutingInBackground()
+                        m.refreshTransitHealthInBackground()
+                        m.refreshDueSubscriptionsInBackground()
+                    }
+                    .onChange(of:m.env){_,_ in
+                        m.refreshStrictStatusInBackground(force:true)
+                        if m.isContainerBackend {m.refreshOrcaStatusInBackground(force:true)}
+                        m.refreshTransitHealthInBackground()
+                        m.refreshDueSubscriptionsInBackground()
+                    }
             }
         }
     }
@@ -290,9 +302,20 @@ extension MainView {
     }
     var workbenchFacts:some View {
         HStack(spacing:8) {
-            statusChip(m.isContainerBackend ? "运行 · 隔离容器":"运行 · 旧模式（本机）"){openRuntimeSettings()}
-            statusChip("账号 · "+m.accountDisplay){m.openAccountManagement()}
-            statusChip(m.isContainerBackend && !m.vscodeReady ? "VSCode 面板 · 未准备":"插件 · "+m.vscodeState){jump(.claude,tab:"插件与设备保护")}
+            if m.isContainerBackend {
+                let tierTitle = m.strictStatus?.hostBridge.tier.title ?? "混合增强"
+                statusChip("隔离容器 · "+tierTitle){openRuntimeSettings()}
+                statusChip("账号 · "+m.accountDisplay){m.openAccountManagement()}
+                if m.vscodeReady {
+                    statusChip("VSCode 面板 · 已就绪"){jump(.claude,tab:"插件与设备保护")}
+                } else {
+                    statusChip("用量 /usage · "+(m.nonessentialAllowed ? "已放行":"已保护")){m.openAccountManagement()}
+                }
+            } else {
+                statusChip("运行 · 旧模式（本机）"){openRuntimeSettings()}
+                statusChip("账号 · "+m.accountDisplay){m.openAccountManagement()}
+                statusChip("插件 · "+m.vscodeState){jump(.claude,tab:"插件与设备保护")}
+            }
             WhatItMeansButton()
         }
     }
@@ -313,28 +336,105 @@ extension MainView {
         Button(action:action){Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).padding(.horizontal,10).padding(.vertical,5).background(Color.black.opacity(0.035),in:Capsule())}
             .buttonStyle(.plain).frame(maxWidth:210,alignment:.leading).fixedSize(horizontal:true,vertical:false)
     }
-    var workbenchTodos:some View {
-        let items:[(id:String,title:String,detail:String,button:String,run:()->Void)]=[
-            ["signedout","signed-out"].contains(m.currentAccountStatus?.state ?? "") ? (id:"login",title:"这个环境还没有登录 Claude",detail:m.isContainerBackend ? "在隔离容器里登录一次，终端、Cindy 和 VSCode 面板共用这份登录。":"登录一次，终端和 VSCode 面板共用这份登录。",button:"登录 Claude…",run:{m.requestAccountLoginTerminal()}):nil,
-            m.currentAccountStatus?.state == "unavailable" ? (id:"account",title:"这次没有读到 Claude Code 账号",detail:"不影响使用。上次读取的账号仅供参考。",button:"查看账号",run:{m.openAccountManagement()}):nil
-        ].compactMap{$0}
-        return Group {
-            if !items.isEmpty {
-                VStack(alignment:.leading,spacing:12) {
-                    Text("提示").font(.caption).foregroundStyle(.secondary)
-                    ForEach(items,id:\.id){item in
-                        HStack(spacing:12) {
-                            Circle().fill(toneColor(.attention)).frame(width:8,height:8)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(item.title).font(.callout.weight(.bold))
-                                Text(item.detail).font(.caption).foregroundStyle(.secondary)
-                            };Spacer(minLength:8)
-                            Button(item.button,action:item.run).buttonStyle(.careQuietSmall).disabled(m.busy)
-                        }
-                    }
-                }.padding(18).frame(maxWidth:.infinity,alignment:.leading).careSurface()
+    @ViewBuilder var workbenchTodos:some View {
+        if m.isAccountSignedOut {
+            CareBanner(
+                title:"还差一步：登录这个环境的 Claude 账号",
+                detail:m.isContainerBackend ? "在隔离容器里登录一次，终端、Orca、Cindy 和专用 VSCode 共用这份登录；授权页只在本环境的专用 Firefox 打开。":"登录一次，终端和专用 VSCode 面板共用这份登录。",
+                tone:.active
+            ) {
+                Button("登录 Claude…",systemImage:"terminal"){m.requestAccountLoginTerminal()}.buttonStyle(.carePrimarySmall).disabled(m.busy)
+            }
+        } else if m.currentAccountStatus?.state == "unavailable" {
+            CareBanner(title:"这次没有读到 Claude Code 账号",detail:"不影响使用。上次读取的账号仅供参考。",tone:.attention) {
+                Button("查看账号"){m.openAccountManagement()}.buttonStyle(.careQuietSmall).disabled(m.busy)
             }
         }
+    }
+    /// Multi-client quick launch matrix so Orca, Cindy, Web, and Terminal users all have a direct first-screen entry.
+    var workbenchClients:some View {
+        let topProject=m.workbenchProjectRecords.first{$0.isDirectoryAvailable}
+        let orcaReady=m.orcaStatus?.ready == true
+        let orcaSubtitle:String = {
+            if let st=m.orcaStatus {
+                if st.ready {return st.bindingTitle}
+                if let issue=st.issues.first {return issue.title}
+            }
+            return m.installedOrcaAppURL() != nil ? "一键安全接入":"查看接入向导"
+        }()
+        return VStack(alignment:.leading,spacing:10) {
+            Text("打开方式").font(.system(size:14,weight:.semibold)).foregroundStyle(.secondary)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:190),spacing:10,alignment:.top)],spacing:10) {
+                workbenchClientCard(
+                    icon:"terminal",
+                    title:topProject.map{"终端 · \($0.name)"} ?? "终端 CLI",
+                    detail:topProject != nil ? "在隔离容器里打开最近项目":"先选择一个项目文件夹",
+                    tone:topProject != nil && m.configurationCanLaunch ? .good:.neutral,
+                    disabled:m.busy || (topProject != nil && !m.configurationCanLaunch)
+                ) {
+                    if let p=topProject {launchingProject=(p.path,"cli");m.openProject(p.path,terminal:true)}
+                    else {m.chooseProject()}
+                }
+                workbenchClientCard(
+                    icon:"globe",
+                    title:"Claude 网页版",
+                    detail:m.browserWebCanLaunch ? "专用 Firefox · 独立 Cookie":"需先完成浏览器设置",
+                    tone:m.browserWebCanLaunch ? .good:.attention,
+                    disabled:m.busy || !m.browserWebCanLaunch
+                ) {m.openClaudeWeb()}
+                if m.isContainerBackend {
+                    workbenchClientCard(
+                        icon:"arrow.up.forward.app",
+                        title:orcaReady ? "Orca · 已接入":"接入 Orca",
+                        detail:orcaSubtitle,
+                        tone:orcaReady ? .good:.active,
+                        disabled:false
+                    ) {m.openOrcaSetup()}
+                    workbenchClientCard(
+                        icon:"sparkles",
+                        title:"定制版 Cindy",
+                        detail:"支持 @active 自动跟随当前环境",
+                        tone:.neutral,
+                        disabled:false
+                    ) {cindyPopover.toggle()}
+                    .popover(isPresented:$cindyPopover,arrowEdge:.bottom) {
+                        VStack(alignment:.leading,spacing:12) {
+                            Label("对接定制版 Cindy",systemImage:"sparkles").font(.headline)
+                            Text("定制版 Cindy 支持通过 @active 自动跟随 CC Care 当前活跃环境，也可以绑定固定环境启动器。").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            HStack(spacing:8) {
+                                Button("复制当前启动器",systemImage:"doc.on.doc"){m.copyOrcaCommand();cindyPopover=false}.buttonStyle(.careQuietSmall).disabled(m.orcaLauncher()==nil)
+                                Button("复制 @active 启动器",systemImage:"arrow.triangle.2.circlepath"){m.ensureAndCopyOrcaActiveCommand();cindyPopover=false}.buttonStyle(.carePrimarySmall)
+                            }
+                            Divider()
+                            Button("打开定制版 Cindy 开源仓库…",systemImage:"arrow.up.right.square") {
+                                cindyPopover=false
+                                m.browse("https://github.com/Hunter-Ght/cindy")
+                            }.buttonStyle(.plain).font(.caption).foregroundStyle(Color.careAccent)
+                        }.padding(16).frame(width:330,alignment:.leading)
+                    }
+                }
+            }
+        }
+    }
+    private func workbenchClientCard(icon:String,title:String,detail:String,tone:CareTone,disabled:Bool,action:@escaping()->Void)->some View {
+        Button(action:action) {
+            HStack(spacing:10) {
+                Image(systemName:icon).font(.system(size:13,weight:.semibold))
+                    .foregroundStyle(tone == .neutral ? Color.careInk:tone.color)
+                    .frame(width:30,height:30)
+                    .background((tone == .neutral ? Color.black:tone.color).opacity(tone == .neutral ? 0.045:0.10),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                VStack(alignment:.leading,spacing:2) {
+                    Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.careInk).lineLimit(1).truncationMode(.tail)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength:4)
+                Image(systemName:"chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }.padding(.horizontal,12).padding(.vertical,10)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .careSurface(radius:CareMetrics.sectionRadius)
+                .careHoverRow(radius:CareMetrics.sectionRadius)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.55:1)
     }
     var workbenchProjects:some View {
         let ordered=m.workbenchProjectRecords
@@ -354,9 +454,6 @@ extension MainView {
                     }
                     Spacer(minLength:8)
                     if m.claudeBackend=="native" {legacyModeTag}
-                    if m.isContainerBackend && m.configured && !m.currentEnvironmentArchived {
-                        Button("接入 Orca…",systemImage:"arrow.up.forward.app"){m.openOrcaSetup()}.buttonStyle(.careQuiet)
-                    }
                     Button("添加项目…",systemImage:"plus"){showAllProjects=false;m.chooseProject()}.buttonStyle(.careQuiet).disabled(m.busy)
                 }
             }
@@ -525,7 +622,11 @@ extension MainView {
         }
     }
     var welcomeSteps:some View {
-        let steps=[("选一个出口节点","粘贴订阅链接，或从 Clash Verge / Party 导入。"),("一次确认，自动准备","专用插件、Firefox 和后台保护依次就绪。"),("检查通过，打开项目","以后在工作台点 VSCode 或终端即可。")]
+        let steps=[
+            ("选一个出口节点","粘贴订阅链接、静态住宅代理（IP:端口:账号:密码），或从 Clash 导入。"),
+            ("一键准备隔离环境","内置 Apple 虚拟机、Linux 版 Claude、专用 Firefox 与后台保护依次就绪。"),
+            ("容器内登录即用","登录一次后，终端、Orca、定制 Cindy、VSCode 与网页版即刻可用。")
+        ]
         return VStack(alignment:.leading,spacing:14) {
             CareEyebrow("三步完成")
             ViewThatFits(in:.horizontal) {

@@ -118,12 +118,14 @@ extension Controller {
         if args==["desktop-save-restart"] {return configured ? "保存这次改动并重新启动保护？":"保存并完成设置？"}
         if args==["desktop-transit-refresh"] {return "刷新中转入口并重新启动保护？"}
         if args==["desktop-dev-accel-save"] {return "保存开发下载加速并重新启动保护？"}
+        if args.first=="desktop-switch-stop-all" {return "停止旧环境并切换到“\(args.count>1 ? environmentTitle(args[1]):configurationTitle)”？"}
         if args==["desktop-setup"],dedicatedEngine {return workbenchCanStop ? "重新准备并启动保护？":"准备并启动保护？"}
         if args.prefix(2)==["desktop","system-apply"] {return networkPlanIsRestore ? "恢复网络设置":"应用网络改动"}
         return DesktopText.title(args)
     }
     func confirmationAction(_ args:[String])->String {
         if args.first=="browser-protection-recheck" {return "重新启动并检查"}
+        if args.first=="desktop-switch-stop-all" {return "停止旧环境并切换"}
         if args==["desktop-update"] || args==["desktop-save-restart"] || args==["desktop-transit-refresh"] || args==["desktop-dev-accel-save"] || (args==["desktop-setup"] && dedicatedEngine) {return "开始"}
         if args.prefix(2)==["desktop","system-apply"] {return networkPlanIsRestore ? "确认恢复":"备份并应用"}
         return "确认继续"

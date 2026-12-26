@@ -411,7 +411,11 @@ extension Controller {
         }
         if ["strict-cleanup","strict-stop","strict-selftest","strict-identity-rotate","strict-host-bridge-set","strict-mounts-set","container-cli-import","container-cli-download","container-cli-select","vz-prepare","vz-rollback","vz-import-image","vz-settings-set","vz-start","vz-stop","vz-cleanup","vz-migrate-env"].contains(action) {
             if action=="strict-stop",!requestedEnvironment.isEmpty,!operationCancelled {
-                queue=[["desktop","strict-status",env],["desktop","environment-switch-check",requestedEnvironment]]
+                if environmentSwitchBatchActive {
+                    queue=[["desktop","strict-status",env]]
+                } else {
+                    queue=[["desktop","strict-status",env],["desktop","environment-switch-check",requestedEnvironment]]
+                }
                 return false
             }
             if action=="strict-identity-rotate",
