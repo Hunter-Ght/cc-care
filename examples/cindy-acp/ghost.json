@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 3,
+  "id": "cc-care-acp-dev",
+  "name": "CC Care ACP (developer preview)",
+  "version": "0.0.1",
+  "minCindyVersion": "0.1.148",
+  "description": "Connect a separately configured local ACP test agent through CC Care's isolated developer entry.",
+  "entry": "main.js",
+  "launch": "resident",
+  "node": {
+    "entry": "worker.js",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 30,
+    "entries": ["engine.js"]
+  },
+  "harnesses": [{
+    "id": "cc-care",
+    "name": "CC Care ACP (local test)",
+    "protocol": "acp",
+    "entry": "engine.js",
+    "standaloneProvider": true
+  }]
+}

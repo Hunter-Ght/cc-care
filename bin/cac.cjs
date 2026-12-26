@@ -4,10 +4,6 @@ if (Number(process.versions.node.split('.')[0]) < 22) { process.stderr.write('CC
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const cfg = require('../runtime/config.cjs');
-const guard = require('../runtime/guard.cjs');
-const deploy = require('../runtime/deploy.cjs');
-const discover = require('../runtime/discover.cjs');
 const help = `CC Care — macOS / Clash Verge / Clash Party / VSCode
 
 Read-only:
@@ -50,6 +46,7 @@ Configuration and deployment:
   cac guard start|stop --env NAME
   cac rollback DEPLOYMENT_ID
   cac run --env NAME -- [Claude arguments]
+  cac acp --agent /absolute/agent --workspace /absolute/directory -- [agent arguments]
   cac relay --upstream URL --port PORT
   cac privacy verify --env NAME --binary /absolute/path/to/claude
   cac privacy enable --env NAME --binary /absolute/path/to/claude
@@ -93,6 +90,12 @@ const print = v => process.stdout.write(JSON.stringify(v, null, 2) + '\n');
 async function main(args) {
   if (!args.length || ['help', '--help', '-h'].includes(args[0])) { process.stdout.write(help); return 0; }
   if (['--version', '-v'].includes(args[0])) { process.stdout.write(require('../package.json').version + '\n'); return 0; }
+  // Keep the external ACP PoC independent of managed profile modules.
+  if (args[0] === 'acp') return require('../runtime/acp-launch.cjs').run(args.slice(1));
+  const cfg = require('../runtime/config.cjs');
+  const guard = require('../runtime/guard.cjs');
+  const deploy = require('../runtime/deploy.cjs');
+  const discover = require('../runtime/discover.cjs');
   if (args[0] === 'legacy') {
     process.stderr.write('CAC: invoking upstream legacy management; this does not configure Managed Guard.\n');
     return spawnSync('bash', [path.join(__dirname, '..', 'legacy', 'cac-legacy'), ...args.slice(1)], { stdio: 'inherit' }).status ?? 1;

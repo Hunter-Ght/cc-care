@@ -19,6 +19,7 @@
 | [本地资料与恢复](../macos/本地资料与恢复.md)、[迁移资料](../macos/迁移资料.md) | 清理、备份、导入导出 |
 | [Claude Code 版本与更新](../macos/Claude-Code版本与更新-0.32.4.md)、[订阅与插件下载](../macos/订阅与插件下载-0.30.3.md) | 程序版本 |
 | [在 Orca 使用 CC Care 的 Claude](deployment/ORCA.md) | 本机终端与原生 Chat 接入 |
+| [ACP 接入（实验性开发预览）](deployment/ACP.md) | 通用 ACP 传输、独立测试与受管接入验收 |
 | [普通订阅接入 Clash Party / Verge](../macos/普通订阅接入-ClashParty与Verge.md) | 外部 Clash 兼容模式 |
 
 ## 保护机制与边界

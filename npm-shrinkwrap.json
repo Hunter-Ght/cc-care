@@ -23,7 +23,8 @@
       },
       "bin": {
         "cac": "bin/cac.cjs",
-        "cc-care": "bin/cac.cjs"
+        "cc-care": "bin/cac.cjs",
+        "cc-care-acp": "bin/cc-care-acp.cjs"
       },
       "devDependencies": {
         "acorn": "8.19.0",

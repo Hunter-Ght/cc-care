@@ -1,0 +1,7 @@
+{
+  "node": "/absolute/path/to/node",
+  "gateway": "/absolute/path/to/cc-care/bin/cc-care-acp.cjs",
+  "agent": "/absolute/path/to/trusted/acp-executable",
+  "workspace": "/absolute/path/to/disposable-workspace",
+  "agentArgs": []
+}

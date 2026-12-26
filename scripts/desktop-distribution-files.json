@@ -2,6 +2,7 @@
   "schema": 1,
   "files": [
     "runtime/accounts.cjs",
+    "runtime/acp-launch.cjs",
     "runtime/active-environment.cjs",
     "runtime/auth-policy.cjs",
     "runtime/backend-migration.cjs",
@@ -154,6 +155,7 @@
     "runtime/vz-docker-cli.cjs",
     "runtime/vz-runtime.cjs",
     "bin/cac.cjs",
+    "bin/cc-care-acp.cjs",
     "bin/desktop.cjs",
     "bin/terminal-session.cjs",
     "src/fingerprint-hook.js",

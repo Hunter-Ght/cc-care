@@ -12,7 +12,8 @@
   },
   "bin": {
     "cc-care": "bin/cac.cjs",
-    "cac": "bin/cac.cjs"
+    "cac": "bin/cac.cjs",
+    "cc-care-acp": "bin/cc-care-acp.cjs"
   },
   "files": [
     "cac",
@@ -28,6 +29,7 @@
     "UPSTREAM.md",
     "AGENTS.md",
     "docs/deployment/DEPLOY_MACOS_CLASH_VERGE.md",
+    "docs/deployment/ACP.md",
     "examples/config.example.json",
     "scripts/check.cjs",
     "scripts/package-release.cjs",
