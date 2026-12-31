@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('node:net');
-const { startGuard, requestCheck, RECHECK_BACKOFF_MS } = require('../runtime/guard.cjs');
+const { startGuard, requestCheck, RECHECK_BACKOFF_MS, DEMAND_WAKEUP_MIN_GAP_MS } = require('../runtime/guard.cjs');
 
 async function freePort() {
   const s = net.createServer();
@@ -12,8 +12,22 @@ async function freePort() {
   return p;
 }
 
-test('RECHECK_BACKOFF_MS defines quick initial retries with capped backoff', () => {
-  assert.deepEqual([...RECHECK_BACKOFF_MS], [2000, 5000, 10000, 30000, 60000, 120000, 240000, 300000]);
+function sendConnect(port, host = 'example.com:443') {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(port, '127.0.0.1', () => {
+      s.write(`CONNECT ${host} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+    });
+    let data = '';
+    s.on('data', chunk => { data += chunk.toString('utf8'); });
+    s.on('end', () => resolve(data));
+    s.on('error', reject);
+    s.setTimeout(2000, () => { s.destroy(); reject(Error('CONNECT response timed out')); });
+  });
+}
+
+test('RECHECK_BACKOFF_MS defines quick initial retries with 30s capped backoff', () => {
+  assert.deepEqual([...RECHECK_BACKOFF_MS], [2000, 3000, 5000, 10000, 15000, 20000, 30000]);
+  assert.equal(DEMAND_WAKEUP_MIN_GAP_MS, 5000);
 });
 
 test('repeated failed checks step through backoff cadence, publish nextRecheckAt/waitReason, and reset on ready or manual check', async t => {
@@ -115,4 +129,66 @@ test('hard-blocked wrong-country state never schedules automatic recheck backoff
   const countAtBlock = probes;
   await new Promise(r => setTimeout(r, 400));
   assert.equal(probes, countAtBlock, 'hard-blocked wrong-country must not auto-retry');
+  // A client CONNECT during hard-blocked state must stay 503 and must never wake up retries.
+  const res = await sendConnect(port);
+  assert.match(res, /^HTTP\/1\.1 503 /);
+  await new Promise(r => setTimeout(r, 150));
+  assert.equal(probes, countAtBlock, 'hard-blocked wrong-country must not wake up on CONNECT');
+});
+
+test('client CONNECT during retrying wakes up recheck after min gap while remaining fail-closed', async t => {
+  const port = await freePort();
+  let now = 1_700_000_000_000;
+  let failing = true;
+  let probes = 0;
+  const c = {
+    name: 'demand-wakeup-fixture',
+    mode: 'guarded',
+    expectedNode: 'Node',
+    expectedCountry: 'US',
+    guardPort: port,
+    upstream: 'http://127.0.0.1:1',
+    intervalMs: 1000,
+    ttlMs: 60000,
+    timeoutMs: 200
+  };
+  const g = await startGuard(c, {
+    persist: false,
+    now: () => now,
+    recheckBackoffMs: [30000],
+    demandWakeupMinGapMs: 5000,
+    snapshot: async () => ['Node'],
+    probe: async () => {
+      probes++;
+      if (failing) throw Object.assign(Error('upstream closed'), { code: 'CC_CONNECTION_CLOSED' });
+      return { country: 'US', ip: '203.0.113.12' };
+    },
+    inspect: async () => {}
+  });
+  t.after(async () => { await g.close(); });
+
+  assert.equal(g.state.state, 'blocked');
+  assert.equal(g.state.recovery.phase, 'retrying');
+  assert.equal(g.state.nextRecheckAt, now + 30000);
+  const initialProbes = probes;
+
+  // Before min gap (only 2s elapsed): CONNECT is rejected 503 and throttled (no early wakeup).
+  now += 2000;
+  const earlyRes = await sendConnect(port);
+  assert.match(earlyRes, /^HTTP\/1\.1 503 /);
+  await new Promise(r => setTimeout(r, 120));
+  assert.equal(probes, initialProbes, 'demand wakeup must be throttled inside min gap');
+
+  // After min gap (>= 5s elapsed) and route recovers: CONNECT is STILL rejected 503 (fail-closed)
+  // but wakes up Guard immediately so it becomes ready without waiting 30s.
+  failing = false;
+  now += 3500;
+  const wakeRes = await sendConnect(port);
+  assert.match(wakeRes, /^HTTP\/1\.1 503 /, 'rejected CONNECT must never bypass Guard before fresh verification');
+  const deadline = Date.now() + 2000;
+  while (g.state.state !== 'ready' && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+  assert.equal(g.state.state, 'ready');
+  assert.ok(probes > initialProbes, 'demand wakeup should trigger a fresh exit verification');
+  assert.equal(g.state.recovery.attempt, 0);
+  assert.equal(g.state.nextRecheckAt, null);
 });

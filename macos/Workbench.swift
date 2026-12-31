@@ -263,6 +263,7 @@ extension MainView {
         case .viewProtection:navigate(.connection)
         case .restore:m.request(["desktop","environment-restore",m.env])
         case .recheckBrowser:m.requestBrowserProtectionRecheck()
+        case .recheckGuard:m.run(["guard","check","--env",m.env])
         }
     }
     var workbenchStatusCard:some View {

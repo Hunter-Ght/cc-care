@@ -30,8 +30,16 @@ private final class StatusDefaults:UserDefaults,@unchecked Sendable {
         precondition(status.tone == .good && status.action == nil && m.workbenchCanStop)
         // An expired observation drops back to unknown rather than keeping "保护中".
         precondition(m.workbenchStatus(now.addingTimeInterval(120)).tone != .good)
+        // A retrying route on a running Guard exposes a direct immediate-recheck action.
+        m.acceptLiveStatus(["environment":"work","state":"blocked","reason":"Validation failed: upstream timeout","recovery":["phase":"retrying","reasonCode":"connection-check","nextRecheckAt":Date().timeIntervalSince1970*1000+25000],"expiresAt":0,"pid":123,"service":["loaded":true,"running":true,"pid":123],"observedAt":Date().timeIntervalSince1970*1000],environment:"work",revision:m.statusRevision)
+        status=m.workbenchStatus(Date())
+        precondition(status.tone == .active && status.action == .recheckGuard && status.actionTitle == "立即重试")
+        // Waiting for the physical network keeps recovery active without a manual retry button.
+        m.acceptLiveStatus(["environment":"work","state":"blocked","reason":"interface down","recovery":["phase":"waiting-network","reasonCode":"network-unavailable"],"expiresAt":0,"pid":123,"service":["loaded":true,"running":true,"pid":123],"observedAt":Date().timeIntervalSince1970*1000],environment:"work",revision:m.statusRevision)
+        status=m.workbenchStatus(Date())
+        precondition(status.tone == .active && status.action == nil)
         // A blocked route is danger with a reason action, never a silent retry.
-        m.acceptLiveStatus(["environment":"work","state":"blocked","reason":"country mismatch","expiresAt":0,"pid":123,"service":["loaded":true,"running":true,"pid":123],"observedAt":Date().timeIntervalSince1970*1000],environment:"work",revision:m.statusRevision)
+        m.acceptLiveStatus(["environment":"work","state":"blocked","reason":"country mismatch","recovery":["phase":"blocked","reasonCode":"wrong-country"],"expiresAt":0,"pid":123,"service":["loaded":true,"running":true,"pid":123],"observedAt":Date().timeIntervalSince1970*1000],environment:"work",revision:m.statusRevision)
         status=m.workbenchStatus(Date())
         precondition(status.tone == .danger && status.action == .viewProtection)
         // Pending maintenance outranks live route state.

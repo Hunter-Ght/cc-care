@@ -158,7 +158,7 @@ struct ProtectionSummary {
                 let waitSuffix:String = {
                     guard let next=nextRecheckAt else {return ""}
                     let sec=Int(ceil(next.timeIntervalSince(date)))
-                    return sec>0 ? "约 \(sec) 秒后自动复检（可随时手动刷新立即复检）。":""
+                    return sec>0 ? "约 \(sec) 秒后自动复检，或点“立即重试”。":""
                 }()
                 let diagNote = nodeDiagnosisCode != nil ? statusFailureDetail()+" ":""
                 return .init(title:"连接暂时中断，保护正在等待重试",detail:diagNote+waitSuffix+"Claude 的连接保持暂停，仍使用保存的出口节点，不会改走直连。",symbol:"arrow.clockwise",kind:"recovering")
@@ -174,7 +174,7 @@ struct ProtectionSummary {
 // One status decision for the viewed environment. The workbench card, header
 // pill and sidebar dot all read this; none of them is proof of route readiness.
 enum CareTone {case good, attention, danger, active, neutral}
-enum CareStatusAction {case continueSetup, enable, reviewBackgroundUpdate, reprepareAndStart, reviewChanges, viewProtection, restore, recheckBrowser}
+enum CareStatusAction {case continueSetup, enable, reviewBackgroundUpdate, reprepareAndStart, reviewChanges, viewProtection, restore, recheckBrowser, recheckGuard}
 struct WorkbenchStatus {
     let tone:CareTone
     let pill:String
@@ -200,7 +200,11 @@ struct WorkbenchStatus {
         case "ready":
             return .init(tone:.good,pill:"保护中",title:"保护中",detail:savedNode.isEmpty ? summary.detail:"出口节点 "+savedNode+(savedCountry.isEmpty ? "":" · "+savedCountry)+" · 检查通过")
         case "checking":return .init(tone:.active,pill:"检查中",title:summary.title,detail:summary.detail)
-        case "recovering":return .init(tone:.active,pill:"恢复中",title:summary.title,detail:summary.detail)
+        case "recovering":
+            if recoveryPhase=="retrying" && backgroundRunning==true {
+                return .init(tone:.active,pill:"恢复中",title:summary.title,detail:summary.detail,action:.recheckGuard,actionTitle:"立即重试")
+            }
+            return .init(tone:.active,pill:"恢复中",title:summary.title,detail:summary.detail)
         case "blocked":
             if browserProgramNeedsRecovery {return .init(tone:.danger,pill:"已暂停",title:"Firefox 更新后需要恢复保护",detail:"保存专用浏览器中的内容，然后点击恢复。CLI、VSCode、账号和节点都保留。",action:.recheckBrowser,actionTitle:"恢复保护…")}
             if browserProtectionNeedsRecheck {return .init(tone:.danger,pill:"已暂停",title:"浏览器保护需要重新检查",detail:"先退出这个环境的专用 Firefox，再点“重新启动并检查”。会短暂中断专用连接；账号、浏览器资料和节点保留。",action:.recheckBrowser,actionTitle:"重新启动并检查")}

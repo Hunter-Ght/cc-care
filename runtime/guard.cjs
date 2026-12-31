@@ -50,7 +50,8 @@ async function routeSnapshot(c) {
   return route;
 }
 const POLL_STEPS_MS = [5, 8, 12, 20, 30, 40];
-const RECHECK_BACKOFF_MS = Object.freeze([2000, 5000, 10000, 30000, 60000, 120000, 240000, 300000]);
+const RECHECK_BACKOFF_MS = Object.freeze([2000, 3000, 5000, 10000, 15000, 20000, 30000]);
+const DEMAND_WAKEUP_MIN_GAP_MS = 5000;
 async function inspectConnection(c, socket, route, deps = {}) {
   // The source port ties this observation to this exact CONNECT, not unrelated traffic.
   const deadline = Date.now() + c.timeoutMs;
@@ -122,9 +123,11 @@ async function startGuard(c, deps = {}) {
   const state = { schema: 1, name: c.name, configHash: fingerprint(c), state: 'starting', checkedAt: null, expiresAt: 0, reason: 'Awaiting validation', pid: process.pid, coverage: 'managed-http-connect-only' };
   state.networkPolicy = { dnsMode: c.engine?'private-fixed-isp':c.networkPolicy?.dns.mode || 'not-configured', ipv6: c.engine?'private-core-disabled':c.networkPolicy?.ipv6 || 'unverified', dnsPathVerified: false, systemIPv6Verified: false };
   const backoffSteps = Array.isArray(deps.recheckBackoffMs) && deps.recheckBackoffMs.length ? deps.recheckBackoffMs : RECHECK_BACKOFF_MS;
+  const demandWakeupMinGapMs = Number.isFinite(deps.demandWakeupMinGapMs) && deps.demandWakeupMinGapMs >= 0 ? deps.demandWakeupMinGapMs : DEMAND_WAKEUP_MIN_GAP_MS;
   let stopped = false; let busy = null; let generation = 0;
   let recoveryTimer = null, recheckRequested = false, pendingDelayMs = null, pendingWaitReason = null;
   let consecutiveFailures = 0, nextRecheckAt = null, waitReason = null;
+  let lastCheckEndedAt = 0, lastDemandWakeupAt = 0;
   const backoffDelayMs = attempt => backoffSteps[Math.min(Math.max(0, attempt - 1), backoffSteps.length - 1)];
   // In-flight coalescing for burst CONNECT route snapshots: concurrent requests
   // arriving within the same epoch share one live controller snapshot instead of
@@ -160,9 +163,21 @@ async function startGuard(c, deps = {}) {
   state.recovery={phase:'checking',reasonCode:'initial-check',changedAt:new Date(clock()).toISOString(),nextAttemptAt:null,nextRecheckAt:null,waitReason:null,attempt:0,history:[]};
   state.nextRecheckAt=null;state.waitReason=null;
   function clearBackoff(){
-    consecutiveFailures=0;nextRecheckAt=null;waitReason=null;pendingDelayMs=null;pendingWaitReason=null;
+    consecutiveFailures=0;nextRecheckAt=null;waitReason=null;pendingDelayMs=null;pendingWaitReason=null;lastDemandWakeupAt=0;
     state.nextRecheckAt=null;state.waitReason=null;
     state.recovery.nextRecheckAt=null;state.recovery.waitReason=null;state.recovery.attempt=0;
+  }
+  function wakeOnDemand(){
+    if(stopped||busy||transition)return false;
+    if(state.state!=='blocked'||state.recovery.phase!=='retrying')return false;
+    const now=clock();
+    if(nextRecheckAt&&nextRecheckAt<=now+100)return false;
+    if(lastCheckEndedAt&&now-lastCheckEndedAt<demandWakeupMinGapMs)return false;
+    if(lastDemandWakeupAt&&now-lastDemandWakeupAt<demandWakeupMinGapMs)return false;
+    lastDemandWakeupAt=now;
+    requestRecheck(50,'client-request-wakeup');
+    publish();
+    return true;
   }
   function recovery(phase,reasonCode,delayMs=null,reasonText=null){
     const r=state.recovery;
@@ -579,7 +594,7 @@ async function startGuard(c, deps = {}) {
           recoverPool();
         }
       }
-    })().finally(() => { busy = null;if(recheckRequested&&!stopped)requestRecheck(pendingDelayMs??Math.min(1000,c.intervalMs),pendingWaitReason); });
+    })().finally(() => { busy = null;lastCheckEndedAt=clock();if(recheckRequested&&!stopped)requestRecheck(pendingDelayMs??Math.min(1000,c.intervalMs),pendingWaitReason); });
     return busy;
   }
   const server = http.createServer((req, res) => {
@@ -641,7 +656,7 @@ async function startGuard(c, deps = {}) {
       stage='protection';
       observeProtection();
       observeNetwork();
-      if (!ready()) return reject();
+      if (!ready()) { wakeOnDemand(); return reject(); }
       if(c.region&&!pair.regionBootstrap){try{require('./region.cjs').current(c,{status:state});require('./region.cjs').assertActive(c,state.ip);}catch{return reject();}}
       if (deps.persist !== false && fingerprint(require('./config.cjs').load(c.name)) !== state.configHash) throw Error('Profile changed; restart Guard');
       const devAccel = port === 443 ? require('./dev-acceleration.cjs').match(c, host) : null;
@@ -760,4 +775,4 @@ function requestStop(c) {
     req.on('error', reject); req.end();
   });
 }
-module.exports = { resolveRoute, routeSnapshot, inspectConnection, authority, startGuard, status, requestCheck, requestStop, RECHECK_BACKOFF_MS };
+module.exports = { resolveRoute, routeSnapshot, inspectConnection, authority, startGuard, status, requestCheck, requestStop, RECHECK_BACKOFF_MS, DEMAND_WAKEUP_MIN_GAP_MS };
